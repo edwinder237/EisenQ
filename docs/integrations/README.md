@@ -11,7 +11,7 @@ Developer documentation for everything EisenQ connects to. The user guide is the
 | Browser capture | Files tasks from the extension | `captureTokens` (SHA-256 hashes) | `/api/capture`, `/api/capture/connect`, `/api/capture/deadline` | `X-Capture-Token` (capture, deadline); Clerk session (connect, deadline) | Gemini, server-side (deadline) |
 | [CashFold](cashfold.md) | Payments due / day-end strip | `financeApiUrlEnc`, `financeApiKeyEnc`, `financeUserIdEnc` | `/api/payments`, `/api/payments/test` | Clerk session | user's CashFold API via `safeFetch` |
 | [Myndlist](myndlist.md) | Reusable checklists copied onto tasks | `myndlistApiUrlEnc`, `myndlistApiKeyEnc`, `checklistGates` | `/api/myndlist/checklists[/id]`, `/api/myndlist/test`, `/api/tasks/[taskId]/checklists[...]` | Clerk session | user's Myndlist API via `safeFetch` |
-| [Calendar feeds](calendar.md) | Today's events beside the routine | `icalUrlsEnc` | `/api/calendar`, `/api/calendar/feeds` | Clerk session | iCal URLs via `safeFetch` |
+| [Calendar feeds](calendar.md) | Today's events beside the routine | `icalUrlsEnc` | `/api/calendar/feeds` | Clerk session | iCal URLs via `safeFetch` |
 | [Gemini](gemini.md) | What-to-wear line; capture deadlines | `geminiApiKeyEnc` | `/api/weather` (POST), `/api/capture/deadline` | Clerk session / capture token | Gemini API |
 | [Notifications email](../notifications/README.md) | The daily notifications email, through Socle | `notifications`, `notificationDigest` (plain) | `/api/notifications/*`, `/api/cron/notifications-digest` | Clerk session; `CRON_SECRET` (cron) | Socle (`SOCLE_API_URL`, `SOCLE_API_KEY`), server-side |
 
@@ -22,11 +22,11 @@ The capture extension has its own design document: [`../chrome-extension-capture
 - **Per-user credentials, encrypted at rest.** Secrets are AES-256-GCM encrypted with
   `SETTINGS_ENCRYPTION_KEY` (`src/server/crypto.ts`) and stored as `…Enc` fields. A value that
   fails to decrypt (key rotated, corrupt) reads as empty rather than throwing.
-- **Server-side calls.** Calls to third parties are made by EisenQ's server with the stored
-  credentials. Two exceptions: the Gemini key is sent from the browser with the what-to-wear
-  request, and both it and the iCal URLs are cached in `localStorage` for a fast first paint.
-  Note that `GET /api/settings` returns the user's own decrypted values to fill the Settings form;
-  it's Clerk-protected and never cached (`no-store`).
+- **Keys stay on the server.** Calls to third parties are made by EisenQ's server with the stored
+  credentials, read where they're used. `GET /api/settings` never returns a key or a calendar
+  feed's address: only `{ configured, last4 }` for each (`src/lib/secret-status.ts`), and Settings
+  shows "configured · …last4". A key field starts empty: typing replaces the key, **Remove key**
+  clears it, and leaving it alone keeps it. Nothing secret is cached in `localStorage`.
 - **`safeFetch` for user-supplied URLs** (`src/server/safe-fetch.ts`): refuses private, loopback and
   link-local addresses, so a URL typed into Settings can't reach EisenQ's own network.
 - **Deny-by-default middleware** (`src/middleware.ts`): every route needs a Clerk session unless it
@@ -41,7 +41,8 @@ The capture extension has its own design document: [`../chrome-extension-capture
 ## Adding an integration
 
 1. Store its settings on `UserSettings` (`src/server/db/schema.ts`): secrets as `…Enc`.
-2. Extend `updateSettingsSchema` and GET in `src/app/api/settings/route.ts`.
+2. Extend `updateSettingsSchema` and GET in `src/app/api/settings/route.ts`. GET returns a secret
+   as `{ configured, last4 }` only.
 3. Put outbound calls in one `src/server/<name>.ts` module, used by both the feature and its
    "Test connection" route, so the test exercises the real request.
 4. Add the UI to a Settings tab (draft → dirty → save), and a section to `/help/integrations` with

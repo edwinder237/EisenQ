@@ -3,11 +3,22 @@ import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { userSettingsCollection } from "~/server/db";
 import { encrypt, decrypt } from "~/server/crypto";
+import { NOT_CONFIGURED, icalFeedStatus, secretStatus, type SecretStatus } from "~/lib/secret-status";
 import { mcpSettingsUpdateSchema, mcpUpdateToSet, normalizeMcpSettings } from "~/server/mcp-settings";
+
+const MAX_FEEDS = 10;
 
 const updateSettingsSchema = z.object({
   geminiApiKey: z.string().max(200).optional(),
-  icalUrls: z.array(z.string().url()).max(10).optional(),
+  // The browser never holds the saved feeds' addresses, so it names the ones
+  // to keep by position in the saved list, and sends only new ones.
+  icalFeeds: z
+    .object({
+      keep: z.array(z.number().int().min(0).max(MAX_FEEDS - 1)).max(MAX_FEEDS),
+      add: z.array(z.string().url()).max(MAX_FEEDS),
+    })
+    .refine((f) => new Set(f.keep).size + f.add.length <= MAX_FEEDS, `At most ${MAX_FEEDS} calendar feeds`)
+    .optional(),
   autoArchiveCompleted: z.boolean().optional(),
   financeApiUrl: z.string().max(500).optional(),
   financeApiKey: z.string().max(200).optional(),
@@ -18,6 +29,25 @@ const updateSettingsSchema = z.object({
   mcp: mcpSettingsUpdateSchema.optional(),
 });
 
+/** Whether a key is saved, and its last four characters. Never the key. */
+function keyStatus(enc: string | undefined): SecretStatus {
+  if (!enc) return NOT_CONFIGURED;
+  try { return secretStatus(decrypt(enc)); } catch { return NOT_CONFIGURED; /* corrupt/rotated key */ }
+}
+
+function savedFeeds(enc: string | undefined): string[] {
+  if (!enc) return [];
+  try { return JSON.parse(decrypt(enc)) as string[]; } catch { return []; /* corrupt/rotated key */ }
+}
+
+function plain(enc: string | undefined): string {
+  if (!enc) return "";
+  try { return decrypt(enc); } catch { return ""; /* corrupt/rotated key */ }
+}
+
+// Keys and calendar feeds stay on the server: the browser gets whether each
+// is saved and its last four characters ({ configured, last4 }), so Settings
+// can show "configured · …last4". The routes that use them read them here.
 export async function GET() {
   try {
     const { userId } = await auth();
@@ -27,43 +57,18 @@ export async function GET() {
 
     const doc = await userSettingsCollection.findOne({ userId });
 
-    let geminiApiKey = "";
-    let icalUrls: string[] = [];
-    let financeApiUrl = "";
-    let financeApiKey = "";
-    let financeUserId = "";
-    let myndlistApiUrl = "";
-    let myndlistApiKey = "";
-    let anthropicApiKey = "";
-
-    if (doc?.geminiApiKeyEnc) {
-      try { geminiApiKey = decrypt(doc.geminiApiKeyEnc); } catch { /* corrupt/rotated key */ }
-    }
-    if (doc?.icalUrlsEnc) {
-      try { icalUrls = JSON.parse(decrypt(doc.icalUrlsEnc)) as string[]; } catch { /* corrupt/rotated key */ }
-    }
-    if (doc?.financeApiUrlEnc) {
-      try { financeApiUrl = decrypt(doc.financeApiUrlEnc); } catch { /* corrupt/rotated key */ }
-    }
-    if (doc?.financeApiKeyEnc) {
-      try { financeApiKey = decrypt(doc.financeApiKeyEnc); } catch { /* corrupt/rotated key */ }
-    }
-    if (doc?.financeUserIdEnc) {
-      try { financeUserId = decrypt(doc.financeUserIdEnc); } catch { /* corrupt/rotated key */ }
-    }
-    if (doc?.myndlistApiUrlEnc) {
-      try { myndlistApiUrl = decrypt(doc.myndlistApiUrlEnc); } catch { /* corrupt/rotated key */ }
-    }
-    if (doc?.myndlistApiKeyEnc) {
-      try { myndlistApiKey = decrypt(doc.myndlistApiKeyEnc); } catch { /* corrupt/rotated key */ }
-    }
-    if (doc?.anthropicApiKeyEnc) {
-      try { anthropicApiKey = decrypt(doc.anthropicApiKeyEnc); } catch { /* corrupt/rotated key */ }
-    }
-
     return NextResponse.json(
       {
-        geminiApiKey, icalUrls, autoArchiveCompleted: doc?.autoArchiveCompleted ?? false, financeApiUrl, financeApiKey, financeUserId, myndlistApiUrl, myndlistApiKey, anthropicApiKey,
+        geminiApiKey: keyStatus(doc?.geminiApiKeyEnc),
+        anthropicApiKey: keyStatus(doc?.anthropicApiKeyEnc),
+        financeApiKey: keyStatus(doc?.financeApiKeyEnc),
+        myndlistApiKey: keyStatus(doc?.myndlistApiKeyEnc),
+        icalFeeds: savedFeeds(doc?.icalUrlsEnc).map(icalFeedStatus),
+        // Addresses and an account ID, not keys: shown so they can be edited.
+        financeApiUrl: plain(doc?.financeApiUrlEnc),
+        financeUserId: plain(doc?.financeUserIdEnc),
+        myndlistApiUrl: plain(doc?.myndlistApiUrlEnc),
+        autoArchiveCompleted: doc?.autoArchiveCompleted ?? false,
         // The daily counter is internal; everything else feeds the AI connectors tab.
         mcp: (({ writes: _writes, ...rest }) => rest)(normalizeMcpSettings(doc?.mcp)),
       },
@@ -90,7 +95,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const { geminiApiKey, icalUrls, autoArchiveCompleted, financeApiUrl, financeApiKey, financeUserId, myndlistApiUrl, myndlistApiKey, anthropicApiKey, mcp } = parsed.data;
+    const { geminiApiKey, icalFeeds, autoArchiveCompleted, financeApiUrl, financeApiKey, financeUserId, myndlistApiUrl, myndlistApiKey, anthropicApiKey, mcp } = parsed.data;
 
     const set: Record<string, unknown> = { updatedAt: new Date() };
     const unset: Record<string, ""> = {};
@@ -99,8 +104,11 @@ export async function PUT(request: NextRequest) {
       if (geminiApiKey.trim()) set.geminiApiKeyEnc = encrypt(geminiApiKey.trim());
       else unset.geminiApiKeyEnc = "";
     }
-    if (icalUrls !== undefined) {
-      if (icalUrls.length) set.icalUrlsEnc = encrypt(JSON.stringify(icalUrls));
+    if (icalFeeds !== undefined) {
+      const current = icalFeeds.keep.length ? savedFeeds((await userSettingsCollection.findOne({ userId }))?.icalUrlsEnc) : [];
+      const kept = [...new Set(icalFeeds.keep)].sort((a, b) => a - b).map((i) => current[i]).filter((u): u is string => !!u);
+      const next = [...new Set([...kept, ...icalFeeds.add.map((u) => u.trim())])].slice(0, MAX_FEEDS);
+      if (next.length) set.icalUrlsEnc = encrypt(JSON.stringify(next));
       else unset.icalUrlsEnc = "";
     }
     if (autoArchiveCompleted !== undefined) {

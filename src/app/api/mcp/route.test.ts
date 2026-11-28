@@ -16,7 +16,7 @@ vi.mock("~/env", () => ({ env: testEnv }));
 vi.mock("~/server/db", () => import("~/test/fake-db"));
 vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn(), clerkClient: vi.fn() }));
 vi.mock("~/server/mcp-handler", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/server/mcp-handler")>()),
+  ...(await importOriginal<Record<string, unknown>>()),
   handleVerifiedMcpRequest: vi.fn(async () => new Response("served", { status: 200 })),
 }));
 
@@ -175,7 +175,7 @@ describe("GET /.well-known/oauth-protected-resource/api/mcp", () => {
 
   async function metadata() {
     const { GET } = await import("~/app/.well-known/oauth-protected-resource/api/mcp/route");
-    const res = await GET(new Request("https://www.eisenq.app/.well-known/oauth-protected-resource/api/mcp") as never);
+    const res = GET(new Request("https://www.eisenq.app/.well-known/oauth-protected-resource/api/mcp"));
     return (await res.json()) as { resource: string; scopes_supported?: string[] };
   }
 

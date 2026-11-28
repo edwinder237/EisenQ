@@ -538,9 +538,8 @@ user can always override.
 Two guardrails: the model must return `null` rather than guess when no deadline is stated, and a
 `dueDate` in the past is discarded rather than saved.
 
-Keep this server-side. The dashboard currently decrypts the Gemini key and ships it to the
-browser, mirroring it into `localStorage` (`settings/route.ts:32`, `page.tsx:840`) — don't extend
-that pattern to the extension.
+Keep this server-side. (The dashboard used to decrypt the Gemini key and ship it to the browser;
+since edwinder237/socle#103 no key leaves the server.)
 
 ### 4.9 Dashboard changes
 

@@ -1,5 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
+import { userSettingsCollection } from "~/server/db";
+import { decrypt } from "~/server/crypto";
 
 interface GeocodingResult {
   results?: Array<{ latitude: number; longitude: number; name: string; timezone: string }>;
@@ -139,7 +142,8 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST /api/weather — AI clothing suggestion
+// POST /api/weather — AI clothing suggestion, on the signed-in person's own
+// Gemini key. The key is read here and never comes from, or goes to, the browser.
 const clothingRequestSchema = z.object({
   temp: z.number(),
   feelsLike: z.number(),
@@ -150,11 +154,21 @@ const clothingRequestSchema = z.object({
     condition: z.string().max(100),
   })).max(24).default([]),
   activity: z.string().max(200).default(""),
-  apiKey: z.string().min(1, "API key is required").max(200),
 });
+
+async function savedGeminiKey(userId: string): Promise<string> {
+  const doc = await userSettingsCollection.findOne({ userId }, { projection: { geminiApiKeyEnc: 1 } });
+  if (!doc?.geminiApiKeyEnc) return "";
+  try { return decrypt(doc.geminiApiKeyEnc); } catch { return ""; /* corrupt/rotated key */ }
+}
 
 export async function POST(req: NextRequest) {
   try {
+    const { userId } = await auth();
+    if (!userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
     if (!checkRateLimit(ip)) {
       return NextResponse.json({ error: "Too many requests" }, { status: 429 });
@@ -164,7 +178,12 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
     }
-    const { temp, feelsLike, condition, hourlyForecast, activity, apiKey } = parsed.data;
+    const { temp, feelsLike, condition, hourlyForecast, activity } = parsed.data;
+
+    const apiKey = await savedGeminiKey(userId);
+    if (!apiKey) {
+      return NextResponse.json({ error: "Add your Gemini API key in Settings → Integrations." }, { status: 400 });
+    }
 
     const forecastSummary = hourlyForecast.length > 0
       ? ` Later today: ${hourlyForecast.map(h => `${h.time}: ${h.temp}°C, ${h.condition}`).join(" | ")}.`
@@ -174,7 +193,8 @@ export async function POST(req: NextRequest) {
       : "";
     const prompt = `Current weather: ${temp}°C (feels like ${feelsLike}°C), ${condition}.${forecastSummary}${activityPart} Give a practical clothing and gear suggestion in 2-3 short sentences. Consider the full day forecast — if rain or snow is expected later, suggest bringing appropriate gear. Be specific about clothing items${activity ? " and tips for that activity in these conditions" : ""}. No intro, just the suggestion.`;
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${apiKey}`;
+    // The key goes in Google's header, not the address, so it stays out of URL logs.
+    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent";
     const geminiBody = JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: { maxOutputTokens: 1024, temperature: 0.7 },
@@ -185,7 +205,7 @@ export async function POST(req: NextRequest) {
     for (let attempt = 0; attempt < 3; attempt++) {
       res = await fetch(geminiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         signal: AbortSignal.timeout(15000),
         body: geminiBody,
       });

@@ -41,7 +41,7 @@ export function mcpTokenPolicy(source: { MCP_NO_AUDIENCE_CLIENT_IDS?: string; MC
   const scope = source.MCP_REQUIRED_SCOPE?.trim();
   return {
     noAudienceClients: ids.length ? ids : null,
-    requiredScope: scope ? scope : null,
+    requiredScope: scope === undefined || scope === "" ? null : scope,
   };
 }
 

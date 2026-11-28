@@ -2,6 +2,8 @@ import { type NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 import ical, { type VEvent } from "node-ical";
+import { userSettingsCollection } from "~/server/db";
+import { decrypt } from "~/server/crypto";
 import { safeFetch } from "~/server/safe-fetch";
 
 // Simple in-memory rate limiting
@@ -24,8 +26,9 @@ function checkRateLimit(ip: string): boolean {
   return true;
 }
 
+// The feeds are the signed-in person's saved ones, read below: a feed's
+// address is a secret, so the browser never holds it or sends it.
 const bodySchema = z.object({
-  urls: z.array(z.string().url("Invalid calendar URL")).min(1).max(10),
   timezone: z.string().max(50).default("UTC"),
   // Optional explicit window (ISO strings). When omitted, defaults to "today".
   rangeStart: z.string().datetime().optional(),
@@ -65,6 +68,17 @@ function getTodayBounds(timezone: string): { todayStart: Date; todayEnd: Date } 
     todayStart: new Date(new Date(y, m, d, 0, 0, 0, 0).getTime() + utcOffset),
     todayEnd:   new Date(new Date(y, m, d, 23, 59, 59, 999).getTime() + utcOffset),
   };
+}
+
+async function savedFeeds(userId: string): Promise<string[]> {
+  const doc = await userSettingsCollection.findOne({ userId }, { projection: { icalUrlsEnc: 1 } });
+  if (!doc?.icalUrlsEnc) return [];
+  try {
+    const urls = JSON.parse(decrypt(doc.icalUrlsEnc)) as unknown;
+    return Array.isArray(urls) ? urls.filter((u): u is string => typeof u === "string").slice(0, 10) : [];
+  } catch {
+    return []; // corrupt/rotated key
+  }
 }
 
 async function parseFeed(
@@ -174,7 +188,8 @@ export async function POST(req: NextRequest) {
       end = bounds.todayEnd;
     }
 
-    const groups = await Promise.all(parsed.data.urls.map((url, i) => parseFeed(url, i, start, end)));
+    const urls = await savedFeeds(userId);
+    const groups = await Promise.all(urls.map((url, i) => parseFeed(url, i, start, end)));
 
     // POST responses are user-specific — must not be cached by CDN
     return NextResponse.json({ groups }, { headers: { "Cache-Control": "no-store" } });
