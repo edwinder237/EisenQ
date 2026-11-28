@@ -288,6 +288,41 @@ describe("the missed-event backstop", () => {
     expect(await isErased(TASKS_ONLY)).toBe(false);
   });
 
+  it("erases nothing on a 404 whose mark a run overlapping it has cleared since it read it", async () => {
+    await task(TASKS_ONLY);
+    clerkWithout(TASKS_ONLY);
+    await run(at(0));
+    expect(await accountChecksCollection.findOne({ userId: TASKS_ONLY })).toMatchObject({ missingSince: at(0) });
+
+    // 24 hours on, two runs at once. The first reads the mark and asks Clerk,
+    // whose 404 (a blip) comes back only once the second run has found the
+    // account and cleared the mark. Clerk finds everyone else.
+    const gone = fakeClerk({ gone: [TASKS_ONLY] }).users.getUser;
+    let asking!: () => void;
+    const askedFirst = new Promise<void>((resolve) => (asking = resolve));
+    let answer!: () => void;
+    const late = new Promise<void>((resolve) => (answer = resolve));
+    clerk.users.getUser.mockImplementation(fakeClerk().users.getUser).mockImplementationOnce(async (id: string) => {
+      asking();
+      await late;
+      return gone(id);
+    });
+
+    const first = run(at(24 * HOURS));
+    await askedFirst;
+    expect(await run(at(24 * HOURS))).toMatchObject({ accounts: { checked: 1 } });
+    expect(await accountChecksCollection.findOne({ userId: TASKS_ONLY })).not.toHaveProperty("missingSince");
+    answer();
+
+    // The first run's 404 is a lone one now: nothing is erased.
+    expect(await first).toMatchObject({ clerkMissing: { marked: 0, erased: 0 } });
+    expect(asked()).toEqual([TASKS_ONLY, OWNER, TASKS_ONLY, TASKS_ONLY, OWNER]);
+    expect(await isErased(TASKS_ONLY)).toBe(false);
+    expect(await holding(TASKS_ONLY)).toBe(2);
+    expect(await backstopErasuresCollection.countDocuments({})).toBe(0);
+    expect(socle.calls).toEqual([]);
+  });
+
   it("clears the mark on every record an account has, should it have two from before the unique index", async () => {
     await task(TASKS_ONLY);
     // Put in as they are: the unique index would refuse the second.

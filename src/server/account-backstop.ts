@@ -25,7 +25,9 @@ import type { SocleClient } from "~/server/socle";
 //   accounts and logs counts, until ops has compared the database's user IDs
 //   with Clerk's (docs/account-deletion.md). Clerk's own user.deleted event
 //   erases at once either way (the webhook);
-// - Clerk answered 404 twice, at least 24 hours apart;
+// - Clerk answered 404 twice, at least 24 hours apart, and the first 404's
+//   mark is still there just before the second erases (a run overlapping
+//   this one may have found the account and cleared it meanwhile);
 // - the same run also found someone else in Clerk (when none of the run's
 //   own look-ups did, it looks up one more account that Clerk found before,
 //   as a control);
@@ -178,6 +180,22 @@ const stale = (check: AccountCheck | undefined, now: Date) =>
 /** ACCOUNT_BACKSTOP_ERASE=1: ops has compared the IDs, and the backstop may erase. */
 const erasingOn = () => env.ACCOUNT_BACKSTOP_ERASE === "1";
 
+/**
+ * Just before a confirmed 404 erases: true only if the account's mark is still
+ * the one the run read at its start. A run that overlapped this one and found
+ * the account has cleared it since (noteFound), or a later 404 has marked it
+ * again, and either way this run's 404 is no second one. A conditional update,
+ * so the check and the write are one step: the look-up time is set only on a
+ * record still marked as the run saw it.
+ */
+async function stillMarked(userId: string, seen: Date, now: Date): Promise<boolean> {
+  const { matchedCount } = await accountChecksCollection.updateMany(
+    { userId, missingSince: seen },
+    { $set: { checkedAt: now } },
+  );
+  return matchedCount > 0;
+}
+
 /** Across runs: how many accounts are marked now, and how many the backstop erased in the last 24 hours. */
 async function acrossRuns(now: Date): Promise<{ marked: number; erasedToday: number }> {
   const marked = (await accountChecksCollection.distinct("userId", { missingSince: { $exists: true } })).length;
@@ -286,7 +304,9 @@ export async function checkAccounts(
  * - the limit across runs is passed, this run's marks and erasures
  *   included: kept, and one warning a run gives the counts;
  * - this run found nobody in Clerk: kept (one line, the count), and a later
- *   run with a success does it.
+ *   run with a success does it;
+ * - the mark is no longer the one the run read at its start (stillMarked):
+ *   left as it is now, uncounted.
  */
 async function settleMissing(
   tally: ClerkTally,
@@ -301,7 +321,8 @@ async function settleMissing(
     return { marked: 0, erased: 0, held: 0, misconfigured: true, tripped: false };
   }
   let marked = 0;
-  const confirmed: string[] = [];
+  // Each with the mark the run read at its start.
+  const confirmed: { userId: string; seen: Date }[] = [];
   for (const userId of missing) {
     try {
       // Already erased: the sweep takes care of anything left.
@@ -311,7 +332,7 @@ async function settleMissing(
         await writeCheck(userId, { $set: { checkedAt: now, missingSince: now } });
         marked++;
       } else if (confirmable(check, now)) {
-        confirmed.push(userId);
+        confirmed.push({ userId, seen: check.missingSince });
       } else {
         await writeCheck(userId, { $set: { checkedAt: now } });
       }
@@ -337,13 +358,15 @@ async function settleMissing(
       logNotifications("warn", "account_erasures_held", { count: held });
     }
   }
-  for (const userId of confirmed) {
+  for (const { userId, seen } of confirmed) {
     try {
       if (held > 0) {
         // Kept as it is, and asked again at its weekly look-up.
         await writeCheck(userId, { $set: { checkedAt: now } });
         continue;
       }
+      // Its mark cleared or renewed since the run read it: left as it is now.
+      if (!(await stillMarked(userId, seen, now))) continue;
       // Counted first: an erasure that fails part-way is finished by the sweep.
       await backstopErasuresCollection.insertOne({ at: now });
       // EisenQ's part always; Socle's waits for the deletions' retries if

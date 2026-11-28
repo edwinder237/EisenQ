@@ -91,7 +91,9 @@ the database, not only those with the summary or the bell on:
   erases at once either way.
 - **When an account is erased:** only when Clerk answered 404 twice, at least 24 hours apart.
   The same run must also have found someone else in Clerk. If none of its look-ups did, it asks
-  one account Clerk found before, as a control.
+  one account Clerk found before, as a control. Just before it erases, the run checks that the
+  first 404's mark is still the one it read when it started, with a conditional update. If a
+  run overlapping it found the account and cleared the mark meanwhile, nothing is erased.
 - **More than 5 404s in a run:** nobody is marked or erased (`account_check_misconfigured`).
   The backstop never asks more than that limit leaves room for, so it can't trip it on its own.
 - **Its limit across runs:** if more than 3 accounts are marked, or the backstop would have
