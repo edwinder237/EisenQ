@@ -223,7 +223,8 @@ describe("after an account is erased, nothing comes back", () => {
     const summary = await runDigests({ socle: socle.socle, now: NOW, sleep: async () => undefined });
     expect(summary.erasure).toEqual({ swept: 3, expired: 0 });
     expect(await holding(OTHER)).toBe(0);
-    expect(await holding(OWNER)).toBe(ownerBefore);
+    // The owner's own: as before, plus the backstop's note that Clerk found them.
+    expect(await holding(OWNER)).toBe(ownerBefore + 1);
     expect(socle.events().map((e) => e.recipient.id)).toEqual([OWNER]);
     const all = logs.join("\n");
     expect(all).toContain('"event":"account_erasure_swept","count":3');

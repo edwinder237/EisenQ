@@ -218,9 +218,8 @@ export interface UserSettings {
   // Old documents that still carry it are deleted accounts, never sent to,
   // and the backstop erases the rest of their data.
   notificationsDeletedAt?: Date;
-  // When the daily job first found no such account in Clerk. A second 404 at
-  // least an hour later deletes its notifications; Clerk finding it clears
-  // this. No ID is ever logged with it.
+  // Written by builds before edwinder237/socle#105, read by nothing now:
+  // Clerk's answers are kept in accountChecks. Erased with the document.
   clerkMissingSince?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -342,6 +341,18 @@ export interface AccountDeletion {
   deletedOn: string; // "YYYY-MM-DD", UTC
 }
 
+// The missed-event backstop's record of one account (~/server/account-backstop.ts):
+// when Clerk was last asked about it, and since when Clerk has answered 404,
+// if it has. Every account in the database is asked at least every 7 days;
+// a second 404 at least 24 hours after the first erases it. Erased with the
+// account. No ID is ever logged with it.
+export interface AccountCheck {
+  _id?: ObjectId;
+  userId: string;
+  checkedAt: Date;
+  missingSince?: Date;
+}
+
 // Every collection. Any new one that holds a userId joins ON_ERASE
 // (src/server/account-erasure.ts) in the same change: the typecheck and
 // src/server/account-erasure.test.ts fail until it does.
@@ -354,6 +365,7 @@ export const collections = {
   notificationStates: "notificationStates",
   notificationDeletions: "notificationDeletions",
   accountDeletions: "accountDeletions",
+  accountChecks: "accountChecks",
 } as const;
 
 export type CollectionName = keyof typeof collections;

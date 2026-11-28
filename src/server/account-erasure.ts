@@ -45,6 +45,8 @@ export const ON_ERASE = {
   // connector apps and activity, notification settings and records.
   userSettings: "erase",
   notificationStates: "erase",
+  // The backstop's record of Clerk's answers.
+  accountChecks: "erase",
   // The raw ID, only while Socle's delete waits for its 204.
   notificationDeletions: "kept until Socle confirms",
   // Holds no user ID: a keyed hash and a date.

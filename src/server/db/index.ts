@@ -1,6 +1,6 @@
 import { MongoClient, type Db } from "mongodb";
 import { env } from "~/env";
-import type { Task, Goal, ChecklistItem, MaintenanceItem, UserSettings, NotificationState, NotificationDeletion, AccountDeletion, CollectionName } from "./schema";
+import type { Task, Goal, ChecklistItem, MaintenanceItem, UserSettings, NotificationState, NotificationDeletion, AccountDeletion, AccountCheck, CollectionName } from "./schema";
 import { collections } from "./schema";
 
 // Global reference to persist connection across serverless function invocations
@@ -35,6 +35,7 @@ export const userSettingsCollection = db.collection<UserSettings>(collections.us
 export const notificationStatesCollection = db.collection<NotificationState>(collections.notificationStates);
 export const notificationDeletionsCollection = db.collection<NotificationDeletion>(collections.notificationDeletions);
 export const accountDeletionsCollection = db.collection<AccountDeletion>(collections.accountDeletions);
+export const accountChecksCollection = db.collection<AccountCheck>(collections.accountChecks);
 
 /**
  * Every collection, by its name in `collections`. A name without one here
@@ -50,4 +51,5 @@ export const collectionsByName = {
   notificationStates: notificationStatesCollection,
   notificationDeletions: notificationDeletionsCollection,
   accountDeletions: accountDeletionsCollection,
+  accountChecks: accountChecksCollection,
 } satisfies Record<CollectionName, unknown>;
