@@ -58,6 +58,7 @@ only to Socle, from its server; it never calls Socle's delivery services.
 | `src/lib/notifications/client.ts` | `NotificationsApi` with the `live` (HTTP) and `mock` (browser) implementations, plus mode switching. |
 | `src/app/api/notifications/**` | The routes, backed by `src/server/notification-service.ts`. |
 | `src/vendor/socle-bell/` | **The bell**: Socle's bell component (bell, panel, row actions, swipe, Undo), copied from Socle's `packages/bell`. Never edited here: `VERSION` names the Socle version and commit, and `SHA256SUMS` with `socle-bell.copy.test.ts` fail the tests if a file changes. To change it, change it in Socle and copy it again with Socle's `npm run vendor -- <this folder>`. |
+| `src/components/notifications-bell-theme.ts` | **The bell's look and words**: EisenQ's colours (its CSS variables, the quadrants' for the tones), its icons per kind, its swipe colours, the header button's class, "Mark task done" and the empty panel's hint. Socle's bell names no app, so EisenQ passes these to it on the dashboard. `notifications-bell-theme.test.ts` pins the markup they give, as recorded before the bell went neutral (edwinder237/socle#99). |
 | `src/components/NotificationBell.tsx` | Marc's bell before the swap. Kept, unused. |
 | `src/components/NotificationsSettings.tsx` | The Settings tab. |
 | `src/components/ReminderPicker.tsx` | Remind me, per maintenance item. |
@@ -187,7 +188,8 @@ session), `src/server/notification-digest.ts` (the daily summary),
   the bell's footer.
 - **Actions** answer 204; `client.ts` reads a 204 as "no body".
 - **The bell:** Socle's bell component (`src/vendor/socle-bell/`), with the
-  reminders from `/api/notifications` and the notices through Socle. Its
+  reminders from `/api/notifications` and the notices through Socle, in
+  EisenQ's look and words (`src/components/notifications-bell-theme.ts`). Its
   session comes from `GET /api/notifications/bell-session`, once per
   dashboard load, for the signed-in person only, and never when their bell is
   off. Only the copy's own adapter uses `@novu/js` (3.21.0, pinned exactly),
