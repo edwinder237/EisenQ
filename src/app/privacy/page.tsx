@@ -4,19 +4,25 @@ import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
 import { PaperTheme } from "~/app/help/integrations/PaperTheme";
 import {
+  CONTACT,
   NOTICE,
   PRIVACY_CONTACT,
   PRIVACY_OFFICER,
+  deletionNotice,
   placeholderWords,
   privacyContact,
   privacyNoticePublished,
+  type NoticeBlock,
   type NoticeLanguage,
+  type NoticeSection,
 } from "~/lib/privacy-notice";
 
-// /privacy: EisenQ's privacy notice, notifications section, in English and
-// French (legal's text, ~/lib/privacy-notice.ts). Public, so anyone can read
-// it before signing up or from an email. Linked from Settings → Notifications
-// and from the landing page's footer. Same look as /help/integrations.
+// /privacy: EisenQ's privacy notice, in English and French (legal's text,
+// ~/lib/privacy-notice.ts): notifications, then deleting your account once
+// its facts are recorded, then the person in charge. Public, so anyone can
+// read it before signing up or from an email. Linked from Settings →
+// Notifications and from the landing page's footer. Same look as
+// /help/integrations.
 //
 // Only with a contact address (NEXT_PUBLIC_PRIVACY_CONTACT): without one it
 // answers 404 and nothing links to it, because a notice with no contact
@@ -24,7 +30,7 @@ import {
 
 export const metadata: Metadata = {
   title: "Privacy notice · EisenQ",
-  description: "How EisenQ's notifications use your information.",
+  description: "How EisenQ's notifications use your information, and what deleting your account erases.",
 };
 
 const LANGUAGES: Record<NoticeLanguage, string> = { en: "English", fr: "Français" };
@@ -52,6 +58,24 @@ function Lead({ children }: { children: ReactNode }) {
   return <em className="font-semibold not-italic" style={{ color: "var(--ink2)" }}>{children}</em>;
 }
 
+function Block({ block: b, lang, contact }: { block: NoticeBlock; lang: NoticeLanguage; contact: Contact }) {
+  const opening = (
+    <>
+      {b.lead && <><Lead>{b.lead}</Lead>{b.text ? " " : ""}</>}
+      {b.text !== undefined && <Filled text={b.text} lang={lang} contact={contact} />}
+    </>
+  );
+  if (b.kind === "p") return <p>{opening}</p>;
+  return (
+    <div>
+      <p>{opening}</p>
+      <ul className="list-disc pl-5 space-y-1.5 mt-2">
+        {b.items.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 export default function PrivacyPage() {
   const contact = privacyContact();
   if (!privacyNoticePublished(contact)) notFound();
@@ -72,29 +96,25 @@ export default function PrivacyPage() {
           ))}
         </nav>
 
-        {NOTICE.map((n) => (
-          <section key={n.lang} id={n.lang} lang={n.lang} className="scroll-mt-6 pt-10">
-            <p className="text-[12.5px] uppercase tracking-[0.08em]" style={{ color: "var(--muted)" }}>{LANGUAGES[n.lang]}</p>
-            <h2 className="text-[26px] leading-tight mt-1" style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }}>{n.heading}</h2>
-            <div className="mt-4 space-y-4 text-[14.5px] leading-relaxed" style={{ color: "var(--ink3)" }}>
-              {n.blocks.map((b, i) =>
-                b.kind === "p" ? (
-                  <p key={i}>
-                    {b.lead && <><Lead>{b.lead}</Lead>{" "}</>}
-                    <Filled text={b.text} lang={n.lang} contact={contact} />
-                  </p>
-                ) : (
-                  <div key={i}>
-                    <p><Lead>{b.lead}</Lead></p>
-                    <ul className="list-disc pl-5 space-y-1.5 mt-2">
-                      {b.items.map((item) => <li key={item}>{item}</li>)}
-                    </ul>
+        {NOTICE.map((n) => {
+          const sections = [n, deletionNotice(n.lang)].filter((x): x is NoticeSection => x !== null);
+          return (
+            <section key={n.lang} id={n.lang} lang={n.lang} className="scroll-mt-6 pt-10">
+              <p className="text-[12.5px] uppercase tracking-[0.08em]" style={{ color: "var(--muted)" }}>{LANGUAGES[n.lang]}</p>
+              {sections.map((section, i) => (
+                <Fragment key={section.heading}>
+                  <h2 className={`text-[26px] leading-tight ${i === 0 ? "mt-1" : "mt-8"}`} style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }}>{section.heading}</h2>
+                  <div className="mt-4 space-y-4 text-[14.5px] leading-relaxed" style={{ color: "var(--ink3)" }}>
+                    {section.blocks.map((b, j) => <Block key={j} block={b} lang={n.lang} contact={contact} />)}
                   </div>
-                ),
-              )}
-            </div>
-          </section>
-        ))}
+                </Fragment>
+              ))}
+              <div className="mt-4 text-[14.5px] leading-relaxed" style={{ color: "var(--ink3)" }}>
+                <Block block={CONTACT[n.lang]} lang={n.lang} contact={contact} />
+              </div>
+            </section>
+          );
+        })}
       </div>
     </main>
   );

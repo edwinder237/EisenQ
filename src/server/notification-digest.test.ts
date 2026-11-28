@@ -13,7 +13,7 @@ import {
   sendTestDigest,
 } from "~/server/notification-digest";
 import { createSocleClient } from "~/server/socle";
-import { eraseAccount, isErased } from "~/server/account-erasure";
+import { eraseAccount } from "~/server/account-erasure";
 import {
   applyAction,
   listNotifications,
@@ -25,7 +25,6 @@ import {
   collectionsByName,
   maintenanceItemsCollection,
   notificationDeletionsCollection,
-  notificationStatesCollection,
   resetFakeDb,
   tasksCollection,
   userSettingsCollection,

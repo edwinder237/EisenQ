@@ -2,6 +2,7 @@ import "server-only";
 import { createHmac, hkdfSync } from "node:crypto";
 import type { Collection } from "mongodb";
 import { env } from "~/env";
+import { tombstoneDays } from "~/lib/data-retention";
 import { accountDeletionsCollection, collectionsByName } from "~/server/db";
 import type { CollectionName } from "~/server/db/schema";
 import { logNotifications } from "~/server/notification-access";
@@ -60,10 +61,10 @@ const ERASED = (Object.keys(ON_ERASE) as CollectionName[])
 /**
  * How long a tombstone stays (the rule's table): 30 days, or as long as the
  * database's backups are kept if that's longer. Atlas's backup policy isn't
- * recorded yet; when ops records one longer than 30 days, this rises to it,
+ * recorded yet; once ops records it in ~/lib/data-retention.ts, this follows,
  * and so does the privacy notice.
  */
-export const TOMBSTONE_DAYS = 30;
+const TOMBSTONE_DAYS = tombstoneDays();
 
 // The tombstone's key: HKDF-SHA-256 from SETTINGS_ENCRYPTION_KEY with a label
 // of its own, so no new secret is needed and the key is never used to

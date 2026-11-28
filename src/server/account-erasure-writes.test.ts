@@ -135,15 +135,16 @@ describe("after an account is erased, nothing comes back", () => {
     const sessionless = ["GET /api/weather"];
     let calls = 0;
     for (const file of sessionRoutes) {
-      const mod = (await import(file)) as Record<string, unknown>;
+      type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
+      const mod = (await import(file)) as Partial<Record<string, Handler>>;
       const path = "/" + relative(SRC, dirname(file)).replace(/^app\//, "").replace(/\[[^\]]+\]/g, "x");
       for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"] as const) {
         const handler = mod[method];
         if (typeof handler !== "function" || sessionless.includes(`${method} ${path}`)) continue;
         const body = method === "GET" || method === "DELETE" ? undefined : { title: "Should not exist", blockCompletion: true };
-        const res = (await handler(jsonRequest(path, method, body), {
+        const res = await handler(jsonRequest(path, method, body), {
           params: Promise.resolve({ id: "x", taskId: "x", checklistId: "x" }),
-        })) as Response;
+        });
         expect(res.status, `${method} ${path}`).toBe(401);
         calls++;
       }

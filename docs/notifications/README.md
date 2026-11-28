@@ -64,7 +64,7 @@ only to Socle, from its server; it never calls Socle's delivery services.
 | `src/components/notifications-bell-theme.ts` | **The bell's look and words**: EisenQ's colours (its CSS variables, the quadrants' for the tones), its icons per kind, its swipe colours, the header button's class, "Mark task done" and the empty panel's hint. Socle's bell names no app, so EisenQ passes these to it on the dashboard. `notifications-bell-theme.test.ts` pins the markup they give, as recorded before the bell went neutral (edwinder237/socle#99). |
 | `src/components/NotificationsSettings.tsx` | The Settings tab. |
 | `src/components/ReminderPicker.tsx` | Remind me, per maintenance item. |
-| `src/app/privacy/page.tsx`, `src/lib/privacy-notice.ts` | `/privacy`: the privacy notice for notifications, legal's text in English and French. Public. Linked from Settings → Notifications and the landing page's footer. The address comes from `NEXT_PUBLIC_PRIVACY_CONTACT`, **required**: without a plain address the page answers 404 and nothing links to it (legal, Law 25 s. 3.1). The person in charge's name comes from `NEXT_PUBLIC_PRIVACY_OFFICER`, optional: unset, "EisenQ's developer". |
+| `src/app/privacy/page.tsx`, `src/lib/privacy-notice.ts` | `/privacy`: the privacy notice for notifications, legal's text in English and French, and its "Deleting your account" section once ops's facts are in `src/lib/data-retention.ts`. Public. Linked from Settings → Notifications and the landing page's footer. The address comes from `NEXT_PUBLIC_PRIVACY_CONTACT`, **required**: without a plain address the page answers 404 and nothing links to it (legal, Law 25 s. 3.1). The person in charge's name comes from `NEXT_PUBLIC_PRIVACY_OFFICER`, optional: unset, "EisenQ's developer". |
 
 ## Endpoints to implement
 
@@ -156,7 +156,7 @@ All "today", "tomorrow 09:00" and digest times are in the person's zone. The AI 
 - [ ] A second account sees only its own reminders and notices, and gets its own summary at its own address.
 - [ ] Turning email off from an email's link shows as off in Settings.
 - [ ] With Bell notices off, the browser makes no request for notices.
-- [ ] Deleting an account in Clerk removes its notifications in EisenQ and in Socle.
+- [ ] Deleting an account in Clerk erases all of its EisenQ data, and its notifications in Socle (`docs/account-deletion.md`).
 
 ## Backend (built for `live`)
 
@@ -164,7 +164,7 @@ Code: `src/server/notification-service.ts` (the bell's reminders and EisenQ's
 own preferences), `src/server/notification-preferences.ts` (the email and bell
 switches, through Socle), `src/server/notification-bell.ts` (the bell's
 session), `src/server/notification-digest.ts` (the daily summary),
-`src/server/notification-deletion.ts` (deleted accounts),
+`src/server/notification-deletion.ts` (Socle's part of a deleted account),
 `src/server/notification-access.ts` (where email may go) and
 `src/server/socle.ts` (the only call out).
 
@@ -222,12 +222,13 @@ session), `src/server/notification-digest.ts` (the daily summary),
     time, 3 a day per person, counted in the database. A test that Socle
     couldn't take (down, busy or unreachable) is given back.
 - **A deleted account:** Clerk's `user.deleted` event, on
-  `POST /api/webhooks/clerk`, signed with `CLERK_WEBHOOK_SIGNING_SECRET`.
-  EisenQ deletes its own notification data for the person and leaves both
-  switches off, then calls Socle's `recipients/delete`. Until Socle answers
-  204, the user ID waits in `notificationDeletions` and the daily job retries
-  it each run. EisenQ's other data for the account (tasks, other settings)
-  isn't part of this.
+  `POST /api/webhooks/clerk`, signed with `CLERK_WEBHOOK_SIGNING_SECRET`,
+  erases all of the account's EisenQ data, then calls Socle's
+  `recipients/delete`. Until Socle answers 204, the user ID waits in
+  `notificationDeletions` and the daily job retries it each run. The daily
+  job never sends to a deleted account: it checks the tombstone just before
+  each send. Every account is also looked up in Clerk at least weekly, for
+  a missed event. All of it is in `docs/account-deletion.md`.
 - **Logs** hold statuses, counts and Socle's eventId only: never an email, a
   user ID, a task title, a key or a bell session.
 - **Variables** (all optional; without them nothing reaches Socle and builds
