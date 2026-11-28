@@ -11,7 +11,8 @@ User guide: `/help/integrations#ai-connectors`.
 
 | File | Role |
 |---|---|
-| `src/app/api/mcp/route.ts` | Verifies the bearer token (Clerk, audience-checked), then hands over |
+| `src/app/api/mcp/route.ts` | Takes the bearer token, has it checked, then hands over |
+| `src/server/mcp-auth.ts` | The token check: audience, OAuth client, scope |
 | `src/server/mcp-handler.ts` | Master switch, revoked apps, client tracking, builds the per-request server |
 | `src/server/mcp-server.ts` | Tools, prompt, server instructions (`buildMcpServer`) |
 | `src/server/mcp-settings.ts` | Defaults, settings schema, client upsert, activity log, daily write counter |
@@ -30,11 +31,40 @@ fallback for 2025-era clients) and `@clerk/mcp-tools` (token verification and me
 2. The client reads that metadata, which names the Clerk instance as `authorization_servers`.
 3. The client registers with Clerk (client ID metadata document or dynamic registration) and sends
    the person through the normal EisenQ sign-in and a consent screen.
-4. Requests carry `Authorization: Bearer <Clerk OAuth access token>`. The route calls
-   `clerkClient().authenticateRequest(req, { acceptsToken: "oauth_token", audience: MCP_RESOURCE_URL })`
-   and `verifyClerkToken`. The **audience** check rejects Clerk tokens issued for anything else.
+4. Requests carry `Authorization: Bearer <Clerk OAuth access token>`. `authenticateMcpRequest`
+   (`src/server/mcp-auth.ts`) calls `clerkClient().authenticateRequest(req, { acceptsToken:
+   "oauth_token", audience })` with the connector address's spellings, then `verifyClerkToken`:
+   - A token whose **audience** is EisenQ's connector address is accepted.
+   - A token bound to any other audience is refused (401), and never retried.
+   - A token with **no audience** (apps that sign in without RFC 8707's `resource`, such as Muse)
+     is accepted only from the OAuth clients listed in `MCP_NO_AUDIENCE_CLIENT_IDS` (comma
+     separated). While that variable is unset, every such token is still accepted and logged:
+     `[mcp] accepted a token without an audience from client <id>`.
+   - `MCP_REQUIRED_SCOPE`, when set, is a scope every token must carry. Without it the answer is
+     `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<scope>"`, and the
+     protected-resource metadata lists it in `scopes_supported` so AI apps ask Clerk for it.
+     Unset by default: EisenQ defines no scope of its own yet, so connector tokens carry only
+     Clerk's built-in scopes (`profile`, `email`…).
+   - Each OAuth client's audience and scopes are logged once per server instance:
+     `[mcp] token seen: client <id>, audience <EisenQ|none>, scopes [...]`. Logs never hold the
+     token or the person's ID.
 5. The verified token gives `extra.userId` (the same Clerk user id tasks are stored under) and
    `clientId` (which app is calling).
+
+### Turning on the stricter checks
+
+Both checks are off until ops sets their variable in Vercel (Production), then redeploys.
+
+1. **Tokens without an audience.** Use each connector once (Claude, ChatGPT, Muse, any other),
+   then search the logs for `[mcp] accepted a token without an audience`. Each line names a client
+   ID. Set `MCP_NO_AUDIENCE_CLIENT_IDS` to those IDs, comma separated. Afterwards, a refused one
+   logs `[mcp] refused a token without an audience from client <id>`; add its ID if it's one of
+   Marc's apps.
+2. **A scope.** In Clerk's dashboard, OAuth applications → Scopes, create a scope (for example
+   `eisenq:tasks`), assign it to the connectors' OAuth applications, and add it to the default
+   scopes for dynamic clients. Reconnect each connector, then check `[mcp] token seen` lists the
+   scope for each client. Only then set `MCP_REQUIRED_SCOPE` to it. A connector that hasn't
+   reconnected gets `403 insufficient_scope` until it does.
 
 `/api/mcp` and `/.well-known/oauth-protected-resource(.*)` are in `isPublicRoute` in
 `src/middleware.ts` so the middleware doesn't answer 401 before the handler can check the token.

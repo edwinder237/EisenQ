@@ -23,6 +23,16 @@ export const env = createEnv({
     // The signing secret of EisenQ's Clerk webhook for "user.deleted"
     // (POST /api/webhooks/clerk). Optional: without it the route answers 404.
     CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
+    // AI connectors (src/server/mcp-auth.ts). Both optional and unset by
+    // default. MCP_NO_AUDIENCE_CLIENT_IDS: the OAuth client IDs, comma
+    // separated, whose tokens may come without an audience (Muse's, for one).
+    // Unset, such tokens are accepted and logged. MCP_REQUIRED_SCOPE: a scope
+    // every connector token must carry, once one is set up in Clerk.
+    MCP_NO_AUDIENCE_CLIENT_IDS: z.string().optional(),
+    MCP_REQUIRED_SCOPE: z
+      .string()
+      .regex(/^[\x21\x23-\x5B\x5D-\x7E]+$/, "MCP_REQUIRED_SCOPE must be one OAuth scope, with no spaces or quotes")
+      .optional(),
   },
 
   /**
@@ -46,6 +56,8 @@ export const env = createEnv({
     SOCLE_API_KEY: process.env.SOCLE_API_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
+    MCP_NO_AUDIENCE_CLIENT_IDS: process.env.MCP_NO_AUDIENCE_CLIENT_IDS,
+    MCP_REQUIRED_SCOPE: process.env.MCP_REQUIRED_SCOPE,
     // NEXT_PUBLIC_CLIENTVAR: process.env.NEXT_PUBLIC_CLIENTVAR,
   },
   /**

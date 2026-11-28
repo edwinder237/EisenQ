@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { protectedResourceHandlerClerk } from "@clerk/mcp-tools/next";
+import { env } from "~/env";
 import { userSettingsCollection } from "~/server/db";
 import type { McpActivity, McpClient, McpPermissions, McpPreferences, McpSettings } from "~/server/db/schema";
 import { DEFAULT_TIME_ZONE, isValidTimeZone, ymdInZone } from "~/server/timezone";
@@ -9,6 +11,15 @@ import { taskQuadrantSchema } from "~/server/task-service";
 
 export const MCP_RESOURCE_URL = "https://www.eisenq.app/api/mcp";
 export const MCP_METADATA_URL = "https://www.eisenq.app/.well-known/oauth-protected-resource/api/mcp";
+
+/**
+ * RFC 9728 protected-resource metadata for /api/mcp. Names a scope only when
+ * MCP_REQUIRED_SCOPE is set, so AI apps then ask Clerk for it when they sign in.
+ */
+export function protectedResourceMetadata(req: Request): Response {
+  const scope = env.MCP_REQUIRED_SCOPE?.trim();
+  return protectedResourceHandlerClerk({ resource: MCP_RESOURCE_URL, ...(scope ? { scopes_supported: [scope] } : {}) })(req);
+}
 
 export const ACTIVITY_CAP = 50;
 const CLIENT_CAP = 20;
