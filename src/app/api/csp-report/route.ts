@@ -57,7 +57,8 @@ export async function POST(req: NextRequest) {
   }
   if (!report) return new Response(null, { status: 204 });
 
-  const directive = String(report["effective-directive"] ?? report["violated-directive"] ?? "unknown").split(" ")[0]!.slice(0, 40);
+  const rawDirective = report["effective-directive"] ?? report["violated-directive"];
+  const directive = (typeof rawDirective === "string" && rawDirective ? rawDirective : "unknown").split(" ")[0]!.slice(0, 40);
   const blocked = blockedOrigin(report["blocked-uri"]);
   const page = pagePath(report["document-uri"]);
   const verb = report.disposition === "enforce" ? "blocked" : "would block";
