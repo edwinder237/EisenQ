@@ -27,20 +27,42 @@ export interface SocleConfig {
   apiKey: string;
 }
 
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Socle's address and EisenQ's key, or null (notifications off). The address
+ * must be https; http only to this machine, and only in development, so the
+ * key never travels in clear text.
+ */
 export function socleConfigFrom(source: {
   SOCLE_API_URL?: string;
   SOCLE_API_KEY?: string;
+  NODE_ENV?: string;
 }): SocleConfig | null {
   const rawUrl = source.SOCLE_API_URL?.trim();
   const apiKey = source.SOCLE_API_KEY?.trim();
   if (!rawUrl || !apiKey) return null;
+  let url: URL;
   try {
-    const url = new URL(rawUrl);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    return { apiUrl: rawUrl.replace(/\/+$/, ""), apiKey };
+    url = new URL(rawUrl);
   } catch {
     return null;
   }
+  const local = LOCAL_HOSTS.has(url.hostname);
+  const development = source.NODE_ENV === "development";
+  const allowed = local ? development && (url.protocol === "http:" || url.protocol === "https:") : url.protocol === "https:";
+  if (!allowed) {
+    warnOnce("[socle] SOCLE_API_URL must be https (http://localhost only in development). Notifications are off.");
+    return null;
+  }
+  return { apiUrl: rawUrl.replace(/\/+$/, ""), apiKey };
+}
+
+let warned = false;
+function warnOnce(message: string) {
+  if (warned) return;
+  warned = true;
+  console.warn(message);
 }
 
 export function socleConfig(): SocleConfig | null {

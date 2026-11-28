@@ -229,7 +229,9 @@ session), `src/server/notification-digest.ts` (the daily summary),
 - **Logs** hold statuses, counts and Socle's eventId only: never an email, a
   user ID, a task title, a key or a bell session.
 - **Variables** (all optional; without them nothing reaches Socle and builds
-  still pass): `SOCLE_API_URL`, `SOCLE_API_KEY` (its key needs the scopes
+  still pass): `SOCLE_API_URL` (https; `http://localhost` only in
+  development, otherwise notifications stay off and the log says so),
+  `SOCLE_API_KEY` (its key needs the scopes
   `notifications:send` and `notifications:bell`), `CRON_SECRET` and
   `CLERK_WEBHOOK_SIGNING_SECRET`, plus the public `NEXT_PUBLIC_PRIVACY_CONTACT`
   (without it `/privacy` answers 404 and isn't linked) and

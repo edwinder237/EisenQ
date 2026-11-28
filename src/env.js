@@ -17,6 +17,8 @@ export const env = createEnv({
     // The daily notifications email, sent through Socle
     // (docs/notifications/README.md). All optional: Production sets them,
     // Preview and local builds don't, and without them nothing is emailed.
+    // SOCLE_API_URL must be https (http://localhost only in development):
+    // socleConfigFrom() in src/server/socle.ts turns notifications off otherwise.
     SOCLE_API_URL: z.string().url().optional(),
     SOCLE_API_KEY: z.string().optional(),
     CRON_SECRET: z.string().optional(),

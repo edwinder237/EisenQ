@@ -55,6 +55,21 @@ describe("socleConfigFrom", () => {
       apiKey: "k",
     });
   });
+  it("needs https outside development, and allows http only to localhost in development", () => {
+    const at = (url: string, NODE_ENV?: string) =>
+      socleConfigFrom({ SOCLE_API_URL: url, SOCLE_API_KEY: "k", NODE_ENV });
+    for (const env of ["production", "test", undefined]) {
+      expect(at("http://socle-services.app", env)).toBeNull();
+      expect(at("http://localhost:3000", env)).toBeNull();
+      expect(at("https://localhost:3000", env)).toBeNull();
+      expect(at("https://socle-services.app", env)).not.toBeNull();
+    }
+    expect(at("http://socle-services.app", "development")).toBeNull();
+    expect(at("ftp://socle-services.app", "development")).toBeNull();
+    expect(at("http://localhost:3000/", "development")).toEqual({ apiUrl: "http://localhost:3000", apiKey: "k" });
+    expect(at("http://127.0.0.1:3000", "development")).not.toBeNull();
+    expect(at("https://socle-services.app", "development")).not.toBeNull();
+  });
 });
 
 describe("sendDigestEvent", () => {
