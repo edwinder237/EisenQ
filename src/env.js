@@ -30,6 +30,10 @@ export const env = createEnv({
     // separated, whose tokens may come without an audience (Muse's, for one).
     // Unset, such tokens are accepted and logged. MCP_REQUIRED_SCOPE: a scope
     // every connector token must carry, once one is set up in Clerk.
+    // "true" enforces the Content Security Policy; otherwise it is only
+    // reported (src/security-headers.js). Read at build time: redeploy after
+    // changing it.
+    CSP_ENFORCE: z.enum(["true", "false"]).optional(),
     MCP_NO_AUDIENCE_CLIENT_IDS: z.string().optional(),
     MCP_REQUIRED_SCOPE: z
       .string()
@@ -43,7 +47,9 @@ export const env = createEnv({
    * `NEXT_PUBLIC_`.
    */
   client: {
-    // NEXT_PUBLIC_CLIENTVAR: z.string(),
+    // Clerk's publishable key. Clerk reads it itself; the CSP reads its
+    // Frontend API host from it (src/security-headers.js).
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: z.string().regex(/^pk_(test|live)_/).optional(),
   },
 
   /**
@@ -58,9 +64,10 @@ export const env = createEnv({
     SOCLE_API_KEY: process.env.SOCLE_API_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
+    CSP_ENFORCE: process.env.CSP_ENFORCE,
     MCP_NO_AUDIENCE_CLIENT_IDS: process.env.MCP_NO_AUDIENCE_CLIENT_IDS,
     MCP_REQUIRED_SCOPE: process.env.MCP_REQUIRED_SCOPE,
-    // NEXT_PUBLIC_CLIENTVAR: process.env.NEXT_PUBLIC_CLIENTVAR,
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
   },
   /**
    * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially
