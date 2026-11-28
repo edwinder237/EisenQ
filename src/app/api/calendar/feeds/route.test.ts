@@ -69,6 +69,50 @@ describe("POST /api/calendar/feeds: whose feeds", () => {
   });
 });
 
+describe("POST /api/calendar/feeds: limits", () => {
+  const serve = (body: string, headers: Record<string, string> = {}) =>
+    vi.mocked(safeFetch).mockImplementation(async () => new Response(body, { status: 200, headers }));
+
+  it("refuses a window longer than 62 days, or one that ends before it starts", async () => {
+    const long = await post(OWNER, { timezone: "UTC", rangeStart: "2026-01-01T00:00:00.000Z", rangeEnd: "2026-03-05T00:00:00.000Z" });
+    expect(long.status).toBe(400);
+    const backwards = await post(OWNER, { timezone: "UTC", rangeStart: "2026-02-01T00:00:00.000Z", rangeEnd: "2026-01-01T00:00:00.000Z" });
+    expect(backwards.status).toBe(400);
+    expect(safeFetch).not.toHaveBeenCalled();
+    // A month view, padded to whole weeks, still fits.
+    const month = await post(OWNER, { timezone: "UTC", rangeStart: "2026-11-01T04:00:00.000Z", rangeEnd: "2026-12-13T04:59:59.999Z" });
+    expect(month.status).toBe(200);
+  });
+
+  it("gives up on a feed over 5 MB, whatever it claims", async () => {
+    serve("x", { "content-length": String(6_000_000) });
+    let body = await json<Groups>(await post(OWNER, { timezone: "UTC", ...range }));
+    expect(body.groups[0]).toMatchObject({ error: true, events: [] });
+
+    const padding = `X-PADDING:${"x".repeat(70)}\r\n`.repeat(Math.ceil(5_300_000 / 82));
+    serve(ics([event("a", "20261128T150000Z", "20261128T160000Z", "Team standup"), padding]));
+    body = await json<Groups>(await post(OWNER, { timezone: "UTC", ...range }));
+    expect(body.groups[0]).toMatchObject({ error: true, events: [] });
+  });
+
+  it("caps how far one recurring event expands, and keeps the rest of the feed", async () => {
+    serve(
+      ics([
+        event("one", "20261128T150000Z", "20261128T160000Z", "Team standup"),
+        event("hourly", "20261101T000000Z", "20261101T000500Z", "Hourly ping", ["RRULE:FREQ=HOURLY"]),
+        event("minutely", "20261101T000000Z", "20261101T000100Z", "Every minute", ["RRULE:FREQ=MINUTELY"]),
+      ]),
+    );
+    const res = await post(OWNER, { timezone: "UTC", rangeStart: "2026-11-01T00:00:00.000Z", rangeEnd: "2026-12-01T00:00:00.000Z" });
+    const group = (await json<Groups>(res)).groups[0]!;
+    expect(group.error).toBe(false);
+    expect(group.events.some((e) => e.title === "Team standup")).toBe(true);
+    expect(group.events.filter((e) => e.title === "Hourly ping")).toHaveLength(500);
+    expect(group.events.filter((e) => e.title === "Every minute").length).toBeLessThanOrEqual(500);
+    expect(group.events.length).toBeLessThanOrEqual(2000);
+  });
+});
+
 describe("GET /api/calendar", () => {
   // It took a secret feed address in the query string, where logs and caches
   // keep it, and answered with a publicly cacheable response. Nothing used it.

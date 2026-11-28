@@ -12,5 +12,9 @@ Today's events from up to 10 `.ics` feeds, shown beside the routine. Read-only.
   zone) or for `rangeStart`–`rangeEnd`. It uses `safeFetch`, sends
   `User-Agent: EisenQ Calendar/1.0`, takes the calendar name from `X-WR-CALNAME`, and
   rate-limits per IP (in memory, per instance).
+- **Limits:** a feed over 5 MB is given up on (shown as an error), the window may span at most 62
+  days (400 otherwise; the month view's padded weeks fit), one recurring event expands to at most
+  500 occurrences, and a feed returns at most 2,000 events. A recurring event whose rule can't be
+  expanded is skipped; the rest of its feed still shows.
 - **Google Calendar:** users must use the *Secret address in iCal format*; the public URL only
   works for public calendars.

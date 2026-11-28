@@ -26,14 +26,31 @@ function checkRateLimit(ip: string): boolean {
   return true;
 }
 
+// Limits, so one feed can't hold a request for long: its size, the window
+// asked for (the month view, padded to whole weeks, is the widest), and how
+// many occurrences one recurring event, and a whole feed, may produce.
+const MAX_FEED_BYTES = 5_000_000;
+const MAX_RANGE_MS = 62 * 24 * 60 * 60 * 1000;
+const MAX_OCCURRENCES_PER_EVENT = 500;
+const MAX_EVENTS_PER_FEED = 2000;
+
 // The feeds are the signed-in person's saved ones, read below: a feed's
 // address is a secret, so the browser never holds it or sends it.
-const bodySchema = z.object({
-  timezone: z.string().max(50).default("UTC"),
-  // Optional explicit window (ISO strings). When omitted, defaults to "today".
-  rangeStart: z.string().datetime().optional(),
-  rangeEnd: z.string().datetime().optional(),
-});
+const bodySchema = z
+  .object({
+    timezone: z.string().max(50).default("UTC"),
+    // Optional explicit window (ISO strings). When omitted, defaults to "today".
+    rangeStart: z.string().datetime().optional(),
+    rangeEnd: z.string().datetime().optional(),
+  })
+  .refine(
+    ({ rangeStart, rangeEnd }) => {
+      if (!rangeStart || !rangeEnd) return true;
+      const span = Date.parse(rangeEnd) - Date.parse(rangeStart);
+      return span >= 0 && span <= MAX_RANGE_MS;
+    },
+    { message: "The calendar window must end after it starts, and span at most 62 days" },
+  );
 
 export interface CalendarEvent {
   id: string;
@@ -81,6 +98,30 @@ async function savedFeeds(userId: string): Promise<string[]> {
   }
 }
 
+/** The body as text, or null once it passes `max` bytes (declared or actual). */
+async function readCapped(res: Response, max: number): Promise<string | null> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function parseFeed(
   url: string,
   index: number,
@@ -94,7 +135,8 @@ async function parseFeed(
     });
     if (!feedRes.ok) return { name: fallbackName, events: [], error: true };
 
-    const feedText = await feedRes.text();
+    const feedText = await readCapped(feedRes, MAX_FEED_BYTES);
+    if (feedText === null) return { name: fallbackName, events: [], error: true };
     const calendarName = /^X-WR-CALNAME:(.+)$/m.exec(feedText)?.[1]?.trim() ?? fallbackName;
     const allComponents = ical.parseICS(feedText);
 
@@ -104,6 +146,7 @@ async function parseFeed(
     const todayEvents: CalendarEvent[] = [];
 
     for (const component of Object.values(allComponents)) {
+      if (todayEvents.length >= MAX_EVENTS_PER_FEED) break;
       if (!component || component.type !== "VEVENT") continue;
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
       const event = component as VEvent;
@@ -117,8 +160,15 @@ async function parseFeed(
 
       if (event.rrule) {
         const duration = end ? end.getTime() - start.getTime() : 0;
-        const occurrences = event.rrule.between(todayStart, todayEnd, true);
-        for (const occ of occurrences) {
+        let occurrences: Date[];
+        try {
+          // node-ical's recurrence library throws past 10,000 iterations: skip
+          // that one event rather than lose the whole feed.
+          occurrences = event.rrule.between(todayStart, todayEnd, true).slice(0, MAX_OCCURRENCES_PER_EVENT);
+        } catch {
+          continue;
+        }
+        for (const occ of occurrences.slice(0, MAX_EVENTS_PER_FEED - todayEvents.length)) {
           todayEvents.push({
             id: `${event.uid ?? ""}-${occ.toISOString()}`,
             title: eventTitle,
