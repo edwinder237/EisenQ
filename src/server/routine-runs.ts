@@ -1,5 +1,6 @@
 import type { ObjectId } from "mongodb";
 import { checklistItemsCollection, maintenanceItemsCollection, tasksCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import type { RoutineChecklistRef, RoutineRef, Task, TaskChecklist } from "~/server/db/schema";
 import { loadMyndlistCredentials, copyChecklistFromMyndlist } from "~/server/myndlist";
 import { carriesOver, missedDates } from "~/lib/routine";
@@ -102,6 +103,7 @@ export async function ensureRoutineRuns(userId: string, today: string): Promise<
       createdAt: now,
       updatedAt: now,
     };
+    await refuseErased(userId);
     const res = await tasksCollection.updateOne(
       runFilter(userId, occ.ref),
       { $setOnInsert: insert },

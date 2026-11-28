@@ -25,6 +25,12 @@ export const env = createEnv({
     // The signing secret of EisenQ's Clerk webhook for "user.deleted"
     // (POST /api/webhooks/clerk). Optional: without it the route answers 404.
     CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
+    // "1" lets the missed-event backstop erase an account Clerk no longer has
+    // (src/server/account-backstop.ts, docs/account-deletion.md). Unset or
+    // "0", it only marks such accounts and logs counts: ops sets it once the
+    // database's user IDs have been compared with Clerk's. Clerk's own
+    // user.deleted event erases at once either way.
+    ACCOUNT_BACKSTOP_ERASE: z.enum(["0", "1"]).optional(),
     // The contact form's Cloudflare Turnstile check (src/lib/turnstile.ts).
     // Without it the form is refused, except on `pnpm dev`.
     TURNSTILE_SECRET_KEY: z.string().optional(),
@@ -72,6 +78,7 @@ export const env = createEnv({
     SOCLE_API_KEY: process.env.SOCLE_API_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
+    ACCOUNT_BACKSTOP_ERASE: process.env.ACCOUNT_BACKSTOP_ERASE,
     TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
     CSP_ENFORCE: process.env.CSP_ENFORCE,
     MCP_ORIGIN: process.env.MCP_ORIGIN,

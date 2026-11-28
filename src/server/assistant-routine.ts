@@ -1,5 +1,6 @@
 import { ObjectId } from "mongodb";
 import { tasksCollection, userSettingsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import type { AssistantRun, StepOwner, Task } from "~/server/db/schema";
 import { decrypt, encrypt } from "~/server/crypto";
 import { TaskServiceError } from "~/server/task-service";
@@ -24,6 +25,7 @@ export function normalizeRoutineUrl(input: string): string | null {
 }
 
 export async function saveRoutine(userId: string, url: string, token: string): Promise<void> {
+  await refuseErased(userId);
   await userSettingsCollection.updateOne(
     { userId },
     {

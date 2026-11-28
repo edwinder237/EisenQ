@@ -212,12 +212,14 @@ export interface UserSettings {
   notificationDigest?: DigestRecord;
   // "Send a test": how many today, in the person's zone (3 a day).
   notificationTests?: { day: string; count: number };
-  // Set when the account was deleted (Clerk's event, or Clerk's 404): its
-  // notification data is gone and nothing may write it back.
+  // Written by builds before edwinder237/socle#105, when only a deleted
+  // account's notifications were deleted. Nothing writes it now: a deletion
+  // erases the whole document and leaves a tombstone in accountDeletions.
+  // Old documents that still carry it are deleted accounts, never sent to,
+  // and the backstop erases the rest of their data.
   notificationsDeletedAt?: Date;
-  // When the daily job first found no such account in Clerk. A second 404 at
-  // least an hour later deletes its notifications; Clerk finding it clears
-  // this. No ID is ever logged with it.
+  // Written by builds before edwinder237/socle#105, read by nothing now:
+  // Clerk's answers are kept in accountChecks. Erased with the document.
   clerkMissingSince?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -253,7 +255,7 @@ export interface DigestRecordCounts {
 
 // A deleted account whose deletion Socle hasn't confirmed yet (legal's
 // deletion rule): the user ID only, retried by the daily job until Socle
-// answers 204, then removed.
+// answers 204, then removed. The one place a deleted account's raw ID stays.
 export interface NotificationDeletion {
   _id?: ObjectId;
   userId: string;
@@ -327,6 +329,41 @@ export interface CaptureToken {
   lastUsedAt?: Date;
 }
 
+// A deleted account's tombstone (legal's rule, edwinder237/socle,
+// docs/privacy/eisenq-account-deletion.md): a keyed hash of the user ID and
+// the day it was deleted, nothing else. It lives apart from everything the
+// deletion erases, so nothing can recreate the account's data: every path
+// that creates a document for a person refuses an ID that has one, and each
+// cron run erases anything that came back under it. Kept TOMBSTONE_DAYS
+// (src/server/account-erasure.ts), then deleted by the cron.
+export interface AccountDeletion {
+  _id: string;       // tombstoneId(userId): HMAC-SHA-256 of the user ID, hex
+  deletedOn: string; // "YYYY-MM-DD", UTC
+}
+
+// The missed-event backstop's record of one account (~/server/account-backstop.ts):
+// when Clerk was last asked about it, and since when Clerk has answered 404,
+// if it has. Every account in the database is asked at least every 7 days;
+// a second 404 at least 24 hours after the first erases it. Erased with the
+// account. No ID is ever logged with it.
+export interface AccountCheck {
+  _id?: ObjectId;
+  userId: string;
+  checkedAt: Date;
+  missingSince?: Date;
+}
+
+// One account the backstop erased, and when: the time only, no ID. It counts
+// the backstop's erasures in the last 24 hours, for its limit across runs
+// (~/server/account-backstop.ts). Each cron run deletes those over a day old.
+export interface BackstopErasure {
+  _id?: ObjectId;
+  at: Date;
+}
+
+// Every collection. Any new one that holds a userId joins ON_ERASE
+// (src/server/account-erasure.ts) in the same change: the typecheck and
+// src/server/account-erasure.test.ts fail until it does.
 export const collections = {
   tasks: "tasks",
   goals: "goals",
@@ -335,4 +372,9 @@ export const collections = {
   userSettings: "userSettings",
   notificationStates: "notificationStates",
   notificationDeletions: "notificationDeletions",
+  accountDeletions: "accountDeletions",
+  accountChecks: "accountChecks",
+  backstopErasures: "backstopErasures",
 } as const;
+
+export type CollectionName = keyof typeof collections;

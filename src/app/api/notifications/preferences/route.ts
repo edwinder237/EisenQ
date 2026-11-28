@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { preferencesSchema } from "~/lib/notifications/schema";
 import { badRequest } from "~/server/notifications-http";
 import { NotificationError } from "~/server/notification-service";
@@ -22,7 +22,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * Clerk. For the bell's footer.
  */
 export async function GET(req: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const cached = req.nextUrl.searchParams.get("cached") === "1";
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
  * person's time zone, on every run.
  */
 export async function PUT(req: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = preferencesSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return badRequest(parsed.error.issues);

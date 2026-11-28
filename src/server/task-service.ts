@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { tasksCollection, goalsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import type { Task, TaskQuadrant, TaskPriority, TaskSource } from "~/server/db/schema";
 import { requiredStepsLeft } from "~/lib/checklist-steps";
 import { zonedWallTimeToUtc } from "~/server/timezone";
@@ -154,6 +155,7 @@ export async function createTask(userId: string, input: CreateTaskInput): Promis
     userId,
   };
 
+  await refuseErased(userId);
   const result = await tasksCollection.insertOne(newTask);
   const inserted = await tasksCollection.findOne({ _id: result.insertedId, userId });
   if (!inserted) throw new TaskServiceError("Failed to create task", 500);

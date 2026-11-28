@@ -1,6 +1,12 @@
-// EisenQ's privacy notice, notifications section (/privacy). Legal's text,
-// word for word, in English and French: edwinder237/socle,
-// docs/privacy/eisenq-notifications-notice.md, as updated on 2026-11-28.
+// EisenQ's privacy notice (/privacy). Legal's text, word for word, in English
+// and French:
+// - Notifications: edwinder237/socle, docs/privacy/eisenq-notifications-notice.md,
+//   as updated on 2026-11-28.
+// - Deleting your account: edwinder237/socle,
+//   docs/privacy/eisenq-account-deletion.md, section 6 (#105). It's published
+//   only once ops has recorded the three facts it states
+//   (~/lib/data-retention.ts): until then /privacy leaves it out.
+// - The person in charge, after both.
 // Marc publishes it and may change it; anything that stops being true (a new
 // field, task names, a new provider, tracking) changes this text first, after
 // a new legal review.
@@ -15,16 +21,21 @@
 //   s. 3.1; PIPEDA 4.8.2, legal on edwinder237/socle#65), so /privacy answers
 //   404 and nothing links to it (privacyNoticePublished()).
 
+import { RETENTION_FACTS, tombstoneDays, type RetentionFacts } from "~/lib/data-retention";
+
 export type NoticeLanguage = "en" | "fr";
 
 export type NoticeBlock =
   | { kind: "p"; lead?: string; text: string }
-  | { kind: "list"; lead: string; items: string[] };
+  | { kind: "list"; lead?: string; text?: string; items: string[] };
 
-export interface NoticeText {
-  lang: NoticeLanguage;
+export interface NoticeSection {
   heading: string;
   blocks: NoticeBlock[];
+}
+
+export interface NoticeText extends NoticeSection {
+  lang: NoticeLanguage;
 }
 
 export const PRIVACY_OFFICER = "{{PRIVACY_OFFICER}}";
@@ -68,10 +79,6 @@ export const NOTICE: readonly NoticeText[] = [
         lead: "Tracking.",
         text: 'Open and click tracking are off. However, Novu adds a "Powered by Novu" image to each email. If you open the email with images turned on, Novu may learn that the email was opened, when it was opened, and the IP address of the device or mail service that loaded the image. If you click the unsubscribe link, Vercel, which hosts Socle, receives your IP address with that request.',
       },
-      {
-        kind: "p",
-        text: `The person in charge of protecting personal information is ${PRIVACY_OFFICER}. You can reach them ${PRIVACY_CONTACT} to find out what we hold about you, to correct it, or to have it deleted. We answer within 30 days.`,
-      },
     ],
   },
   {
@@ -109,13 +116,131 @@ export const NOTICE: readonly NoticeText[] = [
         lead: "Suivi.",
         text: "Le suivi des ouvertures et des clics est désactivé. Toutefois, Novu ajoute en bas de chaque courriel la mention « Powered by Novu » avec une image. Si vous ouvrez le courriel avec les images activées, Novu peut apprendre que le courriel a été ouvert, à quel moment, et l'adresse IP de l'appareil ou du service de messagerie qui a chargé l'image. Si vous cliquez sur le lien de désabonnement, Vercel, qui héberge Socle, reçoit votre adresse IP avec cette demande.",
       },
-      {
-        kind: "p",
-        text: `La personne responsable de la protection des renseignements personnels est ${PRIVACY_OFFICER}. Vous pouvez la joindre ${PRIVACY_CONTACT} pour savoir quels renseignements nous détenons à votre sujet, pour les faire corriger ou pour les faire supprimer. Nous répondons dans les 30 jours.`,
-      },
     ],
   },
 ];
+
+/** The person in charge: after every section, so the deletion section's "below" holds. */
+export const CONTACT: Record<NoticeLanguage, NoticeBlock> = {
+  en: {
+    kind: "p",
+    text: `The person in charge of protecting personal information is ${PRIVACY_OFFICER}. You can reach them ${PRIVACY_CONTACT} to find out what we hold about you, to correct it, or to have it deleted. We answer within 30 days.`,
+  },
+  fr: {
+    kind: "p",
+    text: `La personne responsable de la protection des renseignements personnels est ${PRIVACY_OFFICER}. Vous pouvez la joindre ${PRIVACY_CONTACT} pour savoir quels renseignements nous détenons à votre sujet, pour les faire corriger ou pour les faire supprimer. Nous répondons dans les 30 jours.`,
+  },
+};
+
+// "Deleting your account" (legal's draft, section 6). The placeholders are
+// filled from ops's facts: {{HOW}} the first sentence (with "in your account
+// settings" only while Clerk's self-deletion is on), {{REGION}} and {{DAYS}}
+// the backups', {{KEPT}} the tombstone's period.
+const DELETION: Record<
+  NoticeLanguage,
+  NoticeSection & { how: { settings: string; writing: string }; kept: { thirty: string; backups: string } }
+> = {
+  en: {
+    heading: "Deleting your account",
+    how: {
+      settings: "You can delete your EisenQ account in your account settings, or by writing to the person in charge below.",
+      writing: "You can delete your EisenQ account by writing to the person in charge below.",
+    },
+    kept: { thirty: "30 days", backups: "as long as the backups" },
+    blocks: [
+      {
+        kind: "list",
+        text: "{{HOW}} When your account is deleted, we erase all of your EisenQ data:",
+        items: [
+          "your tasks and subtasks, with their notes and checklists and anything captured from a web page or an email;",
+          "your goals, routines and maintenance items;",
+          "your settings, and the keys, tokens and calendar addresses you connected;",
+          "the access of the browser extension and of AI apps;",
+          "your notifications.",
+        ],
+      },
+      { kind: "p", text: "This happens right away, and within 30 days at the latest. It can't be undone." },
+      {
+        kind: "list",
+        text: "Some traces stay for a limited time:",
+        items: [
+          "Copies in our database backups (MongoDB Atlas, {{REGION}}), until each backup expires, at most {{DAYS}} days later. If we ever restore a backup, we erase deleted accounts again before using it.",
+          "A record that the account was deleted, holding only a coded form of its ID and the date, for {{KEPT}}, so that nothing is recreated or sent by mistake.",
+          "Request logs at Vercel, our host, for about a day.",
+          "Notification emails at Novu and Resend, for about 30 days (see Notifications).",
+        ],
+      },
+      { kind: "p", text: "Clerk, which runs EisenQ's sign-in, deletes your account there at the same time." },
+      {
+        kind: "p",
+        text: "What we can't erase for you is what other services keep under your own account with them: Google (Gemini), Anthropic (Claude and your Assistant routine), CashFold, Myndlist, your calendar provider, and the AI apps you connected to EisenQ. Deleting your EisenQ account ends EisenQ's access to them. To remove their copies, or to cancel a key or token, go to each service. Settings EisenQ saved in your browser, and the browser extension, stay on your device until you clear the site's data or remove the extension.",
+      },
+    ],
+  },
+  fr: {
+    heading: "Supprimer votre compte",
+    how: {
+      settings: "Vous pouvez supprimer votre compte EisenQ dans les paramètres de votre compte, ou en écrivant à la personne responsable indiquée ci-dessous.",
+      writing: "Vous pouvez supprimer votre compte EisenQ en écrivant à la personne responsable indiquée ci-dessous.",
+    },
+    kept: { thirty: "30 jours", backups: "la durée des sauvegardes" },
+    blocks: [
+      {
+        kind: "list",
+        text: "{{HOW}} Quand votre compte est supprimé, nous effaçons toutes vos données EisenQ :",
+        items: [
+          "vos tâches et sous-tâches, avec leurs notes, leurs listes de contrôle et tout ce qui a été capturé d'une page Web ou d'un courriel;",
+          "vos objectifs, vos routines et vos éléments d'entretien;",
+          "vos paramètres, ainsi que les clés, jetons et adresses de calendrier que vous avez connectés;",
+          "l'accès de l'extension de navigateur et des applications d'IA;",
+          "vos notifications.",
+        ],
+      },
+      { kind: "p", text: "Cela se fait immédiatement, et au plus tard dans les 30 jours. C'est irréversible." },
+      {
+        kind: "list",
+        text: "Certaines traces restent pendant une durée limitée :",
+        items: [
+          "Les copies dans les sauvegardes de notre base de données (MongoDB Atlas, {{REGION}}), jusqu'à l'expiration de chaque sauvegarde, au plus {{DAYS}} jours plus tard. Si nous devions restaurer une sauvegarde, nous effacerions de nouveau les comptes supprimés avant de l'utiliser.",
+          "Une trace de la suppression du compte, qui ne contient qu'une forme codée de son identifiant et la date, pendant {{KEPT}}, pour que rien ne soit recréé ni envoyé par erreur.",
+          "Les journaux de requêtes de Vercel, notre hébergeur, pendant environ une journée.",
+          "Les courriels de notification chez Novu et Resend, pendant environ 30 jours (voir Notifications).",
+        ],
+      },
+      { kind: "p", text: "Clerk, qui gère la connexion à EisenQ, supprime votre compte chez lui en même temps." },
+      {
+        kind: "p",
+        text: "Nous ne pouvons pas effacer pour vous ce que d'autres services conservent dans votre propre compte chez eux : Google (Gemini), Anthropic (Claude et votre routine Assistant), CashFold, Myndlist, votre fournisseur de calendrier et les applications d'IA que vous avez connectées à EisenQ. La suppression de votre compte EisenQ met fin à l'accès d'EisenQ à ces services. Pour supprimer leurs copies, ou pour annuler une clé ou un jeton, adressez-vous à chacun d'eux. Les paramètres qu'EisenQ a enregistrés dans votre navigateur, et l'extension de navigateur, restent sur votre appareil jusqu'à ce que vous effaciez les données du site ou retiriez l'extension.",
+      },
+    ],
+  },
+};
+
+/**
+ * The "Deleting your account" section in a language, filled from ops's
+ * facts, or null while any of them is missing (legal's draft: fill in the
+ * region and the backups' days, pick the tombstone's period, and keep "in
+ * your account settings" only if Clerk's self-deletion is on).
+ */
+export function deletionNotice(lang: NoticeLanguage, facts: RetentionFacts = RETENTION_FACTS): NoticeSection | null {
+  const { backupRegion, backupDays, selfDeletion } = facts;
+  if (backupRegion === null || backupDays === null || selfDeletion === null) return null;
+  const text = DELETION[lang];
+  const fill = (s: string) =>
+    s
+      .replace("{{HOW}}", selfDeletion ? text.how.settings : text.how.writing)
+      .replace("{{REGION}}", backupRegion[lang])
+      .replace("{{DAYS}}", String(backupDays))
+      .replace("{{KEPT}}", tombstoneDays(facts) > 30 ? text.kept.backups : text.kept.thirty);
+  return {
+    heading: text.heading,
+    blocks: text.blocks.map((b) =>
+      b.kind === "p"
+        ? { ...b, text: fill(b.text) }
+        : { ...b, ...(b.text ? { text: fill(b.text) } : {}), items: b.items.map(fill) },
+    ),
+  };
+}
 
 const EMAIL = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[A-Za-z]{2,24}$/;
 

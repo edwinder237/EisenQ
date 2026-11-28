@@ -1,5 +1,5 @@
 import { type NextRequest } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { userSettingsCollection } from "~/server/db";
 import { decrypt } from "~/server/crypto";
@@ -61,9 +61,9 @@ export async function POST(request: NextRequest) {
       return json({ error: "Too many requests" }, 429, origin);
     }
 
-    const { userId: sessionUserId } = await auth();
+    const sessionUser = await sessionUserId();
     const token = request.headers.get("x-capture-token");
-    const userId = sessionUserId ?? (token ? await findUserIdByCaptureToken(token) : null);
+    const userId = sessionUser ?? (token ? await findUserIdByCaptureToken(token) : null);
     if (!userId) {
       return json({ error: "Unauthorized" }, 401, origin);
     }

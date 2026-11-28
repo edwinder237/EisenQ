@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { tasksCollection, userSettingsCollection } from "~/server/db";
 import {
@@ -43,7 +43,7 @@ async function usageBySourceId(userId: string): Promise<Record<string, number>> 
 
 export async function GET(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -98,7 +98,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

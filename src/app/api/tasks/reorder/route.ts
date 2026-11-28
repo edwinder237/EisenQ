@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { tasksCollection } from "~/server/db";
 import { ObjectId } from "mongodb";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 
 const reorderSchema = z.object({
@@ -19,7 +19,7 @@ const reorderSchema = z.object({
 // Bulk-assign manual sort positions to tasks within a quadrant.
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

@@ -1,14 +1,14 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { tasksCollection } from "~/server/db";
 import { ObjectId } from "mongodb";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ taskId: string }> }
 ) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

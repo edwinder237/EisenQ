@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { loadFinanceCredentials, callFinanceApi } from "~/server/finance";
 import { buildPaymentsPayload } from "~/lib/payments";
 
@@ -10,7 +10,7 @@ import { buildPaymentsPayload } from "~/lib/payments";
 // Test connection, so this route keeps its errors plain.
 export async function GET(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

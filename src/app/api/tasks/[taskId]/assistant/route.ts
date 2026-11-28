@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { tasksCollection } from "~/server/db";
@@ -28,7 +28,7 @@ function errorResponse(err: unknown) {
 }
 
 export async function GET(_request: NextRequest, { params }: Params) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { taskId } = await params;
   if (!ObjectId.isValid(taskId)) return NextResponse.json({ error: "Invalid task ID" }, { status: 400 });
@@ -45,7 +45,7 @@ export async function GET(_request: NextRequest, { params }: Params) {
 
 export async function POST(request: NextRequest, { params }: Params) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { taskId } = await params;
     const parsed = postSchema.safeParse(await request.json().catch(() => null));
@@ -61,7 +61,7 @@ const patchSchema = z.object({ stepOwners: z.record(z.string().max(100), owner) 
 
 /** Change who does which step while the task is with the Assistant. */
 export async function PATCH(request: NextRequest, { params }: Params) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { taskId } = await params;
   if (!ObjectId.isValid(taskId)) return NextResponse.json({ error: "Invalid task ID" }, { status: 400 });
@@ -77,7 +77,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
 export async function DELETE(_request: NextRequest, { params }: Params) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { taskId } = await params;
     await takeBackFromAssistant(userId, taskId);

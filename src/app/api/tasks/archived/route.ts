@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { tasksCollection } from "~/server/db";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 
 /** Archived top-level tasks, most recently archived first. */
 export async function GET() {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -24,7 +24,7 @@ export async function GET() {
 /** Permanently delete every archived task, and the subtasks hanging off them. */
 export async function DELETE() {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

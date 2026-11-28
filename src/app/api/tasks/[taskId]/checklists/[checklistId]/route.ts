@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { tasksCollection } from "~/server/db";
@@ -36,7 +36,7 @@ export async function PATCH(
   { params }: { params: Promise<{ taskId: string; checklistId: string }> }
 ) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { taskId, checklistId } = await params;
@@ -161,7 +161,7 @@ export async function DELETE(
   { params }: { params: Promise<{ taskId: string; checklistId: string }> }
 ) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { taskId, checklistId } = await params;

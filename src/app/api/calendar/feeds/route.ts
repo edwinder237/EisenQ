@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import ical, { type VEvent } from "node-ical";
 import { userSettingsCollection } from "~/server/db";
@@ -203,7 +203,7 @@ async function parseFeed(
 
 export async function POST(req: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

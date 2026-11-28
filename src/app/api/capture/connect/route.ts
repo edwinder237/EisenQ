@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { userSettingsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import {
   generateCaptureToken,
   hashCaptureToken,
@@ -31,7 +32,7 @@ function isSameOrigin(request: NextRequest): boolean {
 // only ever shown to the user who owns it.
 export async function GET() {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -58,7 +59,7 @@ export async function GET() {
 // and never again; only its hash is stored.
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -81,6 +82,7 @@ export async function POST(request: NextRequest) {
     const label = labelFromUserAgent(request.headers.get("user-agent"));
     const now = new Date();
 
+    await refuseErased(userId);
     await userSettingsCollection.updateOne(
       { userId },
       {
@@ -100,7 +102,7 @@ export async function POST(request: NextRequest) {
 // DELETE ?id=<hash> — disconnect one browser. Its next capture gets a 401.
 export async function DELETE(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

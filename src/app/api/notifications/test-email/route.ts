@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { NotificationError } from "~/server/notification-service";
 import { sendTestDigest } from "~/server/notification-digest";
 import { socleClient } from "~/server/socle";
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
  * email, only while its email is on in Socle, and 3 a day.
  */
 export async function POST() {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const result = await sendTestDigest(userId, { socle: socleClient() });

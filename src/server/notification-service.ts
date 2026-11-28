@@ -32,6 +32,7 @@ import {
   type ReminderLead,
 } from "~/lib/notifications/types";
 import { carriesOver, missedDates } from "~/lib/routine";
+import { isErased, refuseErased } from "~/server/account-erasure";
 import { normalizeMcpSettings } from "~/server/mcp-settings";
 import { ymdInZone } from "~/server/timezone";
 
@@ -135,6 +136,7 @@ export async function savePreferences(
   now = new Date(),
 ) {
   // The digest needs no rescheduling: the cron reads sendAt on every run.
+  await refuseErased(userId);
   await userSettingsCollection.updateOne(
     { userId },
     {
@@ -147,15 +149,17 @@ export async function savePreferences(
 
 /**
  * Keeps EisenQ's copy of what Socle just answered for the person's email and
- * bell. Never for a deleted account (notificationsDeletedAt): a run in flight
- * while the account is deleted would otherwise write "bell on" back, and the
- * account would rejoin later runs. Answers false when it's deleted.
+ * bell. Never for a deleted account (its tombstone, or an older build's
+ * notificationsDeletedAt): a run in flight while the account is erased would
+ * otherwise make a fresh settings document, and the account would rejoin
+ * later runs. Answers false when it's deleted.
  */
 export async function saveChannelsCopy(
   userId: string,
   channels: { email: boolean; bell: boolean },
   now = new Date(),
 ): Promise<boolean> {
+  if (await isErased(userId)) return false;
   const copy = { notificationChannels: { ...channels, checkedAt: now }, updatedAt: now };
   const kept = await userSettingsCollection.updateOne(
     { userId, notificationsDeletedAt: { $exists: false } },
@@ -182,8 +186,6 @@ export interface NotificationContext {
   channels?: UserSettings["notificationChannels"];
   /** The daily email's sent-today record, for the latest day it ran. */
   digest?: DigestRecord;
-  /** When the daily job first found no such account in Clerk. */
-  clerkMissingSince?: Date;
 }
 
 /** The fields of a person's UserSettings the notifications read. */
@@ -192,7 +194,6 @@ export const CONTEXT_PROJECTION = {
   notifications: 1,
   notificationChannels: 1,
   notificationDigest: 1,
-  clerkMissingSince: 1,
   "mcp.preferences.timeZone": 1,
 } as const;
 
@@ -201,7 +202,6 @@ export type ContextDoc = Pick<
   | "notifications"
   | "notificationChannels"
   | "notificationDigest"
-  | "clerkMissingSince"
   | "mcp"
 >;
 
@@ -218,7 +218,6 @@ export function contextFrom(
     prefs: normalizePreferences(doc?.notifications, doc?.notificationChannels),
     ...(doc?.notificationChannels ? { channels: doc.notificationChannels } : {}),
     ...(doc?.notificationDigest ? { digest: doc.notificationDigest } : {}),
-    ...(doc?.clerkMissingSince ? { clerkMissingSince: doc.clerkMissingSince } : {}),
   };
 }
 
@@ -484,6 +483,8 @@ export async function applyAction(
 ) {
   const group = groupOfId(id);
   if (!group) throw new NotificationError("Unknown notification", 404);
+  // Each action below upserts the person's state for the id.
+  await refuseErased(userId);
   const filter = { userId, id };
 
   if (action.action === "read") {
@@ -538,6 +539,7 @@ export async function applyBulk(
       ? items.filter((n) => !n.readAt)
       : items.filter((n) => n.group === "fyi");
   if (targets.length === 0) return;
+  await refuseErased(userId);
   await notificationStatesCollection.bulkWrite(
     targets.map((n) => ({
       updateOne: {

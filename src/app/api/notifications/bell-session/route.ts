@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { BellUnavailable, bellSessionFor } from "~/server/notification-bell";
 import { socleClient } from "~/server/socle";
 
@@ -18,7 +18,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * Sent with no-store; nothing about the person is logged.
  */
 export async function GET() {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   try {
     return NextResponse.json(await bellSessionFor(userId, socleClient()), { headers: NO_STORE });

@@ -1,8 +1,9 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { checklistItemsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import type { ChecklistItem } from "~/server/db/schema";
 import { ObjectId } from "mongodb";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { markChecklistOccurrence, routineGateMessage, setLinkedTasksDone } from "~/server/routine-links";
 import { archiveDismissedRuns } from "~/server/routine-runs";
@@ -43,7 +44,7 @@ const toggleCompletionSchema = z.object({
 
 export async function GET() {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -62,7 +63,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -97,6 +98,7 @@ export async function POST(request: NextRequest) {
       updatedAt: new Date(),
     };
 
+    await refuseErased(userId);
     const result = await checklistItemsCollection.insertOne(newItem);
     const inserted = await checklistItemsCollection.findOne({ _id: result.insertedId });
 
@@ -108,7 +110,7 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -176,7 +178,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -207,7 +209,7 @@ export async function DELETE(request: NextRequest) {
 // Toggle completion for a specific date
 export async function PATCH(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
 
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

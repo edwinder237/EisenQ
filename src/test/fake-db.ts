@@ -2,14 +2,20 @@
 // MongoDB operations EisenQ's notification code and task service use, with
 // MongoDB's meaning: { field: null } matches null or missing, dot paths,
 // $ne / $in / $nin / $exists / $gt(e) / $lt(e) / $or / $and (ObjectIds compare
-// in creation order, as MongoDB's do), sort and limit, and the updates
-// $set / $unset / $setOnInsert / $inc with upsert. Projections are ignored.
+// in creation order, as MongoDB's do), sort and limit, distinct, and the
+// updates $set / $unset / $setOnInsert / $inc with upsert. Projections are
+// ignored. A unique index made by createIndex refuses a duplicate with
+// MongoDB's error code, 11000.
 //
 // Use it with: vi.mock("~/server/db", () => import("~/test/fake-db"));
 
 import { ObjectId } from "mongodb";
 import type {
+  AccountCheck,
+  AccountDeletion,
+  BackstopErasure,
   ChecklistItem,
+  CollectionName,
   Goal,
   MaintenanceItem,
   NotificationDeletion,
@@ -18,7 +24,7 @@ import type {
   UserSettings,
 } from "~/server/db/schema";
 
-type Doc = Record<string, unknown> & { _id?: ObjectId };
+type Doc = Record<string, unknown> & { _id?: ObjectId | string };
 type Filter = Record<string, unknown>;
 type Update = Record<string, Record<string, unknown> | undefined>;
 
@@ -188,12 +194,37 @@ class Cursor<T extends Doc> {
   }
 }
 
+const duplicateKey = () =>
+  Object.assign(new Error("E11000 duplicate key error"), {
+    name: "MongoServerError",
+    code: 11000,
+  });
+
 export class FakeCollection<T extends Doc = Doc> {
   docs: T[] = [];
+  /** Each unique index's paths. resetFakeDb keeps them, as MongoDB keeps indexes when the documents go. */
+  uniqueIndexes: string[][] = [];
+  /**
+   * As MongoDB's upsert without a unique index: its look-up and its insert
+   * aren't one step, so two at once can both insert. Off unless a test turns
+   * it on; resetFakeDb turns it off.
+   */
+  racyUpserts = false;
+
+  private refuseDuplicate(doc: Doc) {
+    for (const paths of this.uniqueIndexes)
+      if (
+        this.docs.some(
+          (d) => d !== doc && paths.every((p) => same(getPath(d, p), getPath(doc, p))),
+        )
+      )
+        throw duplicateKey();
+  }
 
   async insertOne(doc: T) {
     const stored = clone(doc);
     stored._id ??= new ObjectId();
+    this.refuseDuplicate(stored);
     this.docs.push(stored);
     return { acknowledged: true, insertedId: stored._id };
   }
@@ -207,6 +238,15 @@ export class FakeCollection<T extends Doc = Doc> {
     return new Cursor(this.docs.filter((d) => matches(d, filter)));
   }
 
+  async distinct(field: string, filter: Filter = {}) {
+    const values: unknown[] = [];
+    for (const d of this.docs.filter((x) => matches(x, filter))) {
+      const v = getPath(d, field);
+      if (v !== undefined && !values.some((x) => same(x, v))) values.push(v);
+    }
+    return values;
+  }
+
   async countDocuments(filter: Filter = {}) {
     return this.docs.filter((d) => matches(d, filter)).length;
   }
@@ -217,6 +257,9 @@ export class FakeCollection<T extends Doc = Doc> {
     options: { upsert?: boolean } = {},
   ) {
     const doc = this.docs.find((d) => matches(d, filter));
+    // Found nothing: another upsert may run before this one inserts.
+    if (!doc && options.upsert && this.racyUpserts)
+      await new Promise((resolve) => setTimeout(resolve, 0));
     if (doc) {
       const before = JSON.stringify(doc);
       applyUpdate(doc, update, false);
@@ -241,6 +284,7 @@ export class FakeCollection<T extends Doc = Doc> {
     }
     applyUpdate(inserted, update, true);
     inserted._id ??= new ObjectId();
+    this.refuseDuplicate(inserted);
     this.docs.push(inserted);
     return {
       acknowledged: true,
@@ -283,8 +327,22 @@ export class FakeCollection<T extends Doc = Doc> {
     return { acknowledged: true, deletedCount: before - this.docs.length };
   }
 
-  async createIndex() {
-    return "fake-index";
+  async createIndex(
+    keys: Record<string, unknown> = {},
+    options: { unique?: boolean; name?: string } = {},
+  ) {
+    const paths = Object.keys(keys);
+    if (options.unique && !this.uniqueIndexes.some((p) => same(p, paths))) {
+      // As MongoDB: a unique index can't be built over duplicates.
+      const seen = new Set<string>();
+      for (const d of this.docs) {
+        const key = JSON.stringify(paths.map((p) => getPath(d, p) ?? null));
+        if (seen.has(key)) throw duplicateKey();
+        seen.add(key);
+      }
+      this.uniqueIndexes.push(paths);
+    }
+    return options.name ?? "fake-index";
   }
 
   aggregate() {
@@ -309,19 +367,33 @@ export const notificationStatesCollection = new FakeCollection<
 export const notificationDeletionsCollection = new FakeCollection<
   Loose<NotificationDeletion>
 >();
+export const accountDeletionsCollection = new FakeCollection<
+  Loose<AccountDeletion>
+>();
+export const accountChecksCollection = new FakeCollection<Loose<AccountCheck>>();
+export const backstopErasuresCollection = new FakeCollection<
+  Loose<BackstopErasure>
+>();
 export const db = {};
 export const client = {};
 
+/** As ~/server/db's: every collection by its name in `collections`. */
+export const collectionsByName = {
+  tasks: tasksCollection,
+  goals: goalsCollection,
+  checklistItems: checklistItemsCollection,
+  maintenanceItems: maintenanceItemsCollection,
+  userSettings: userSettingsCollection,
+  notificationStates: notificationStatesCollection,
+  notificationDeletions: notificationDeletionsCollection,
+  accountDeletions: accountDeletionsCollection,
+  accountChecks: accountChecksCollection,
+  backstopErasures: backstopErasuresCollection,
+} satisfies Record<CollectionName, unknown>;
+
 export function resetFakeDb() {
-  for (const c of [
-    tasksCollection,
-    goalsCollection,
-    checklistItemsCollection,
-    maintenanceItemsCollection,
-    userSettingsCollection,
-    notificationStatesCollection,
-    notificationDeletionsCollection,
-  ]) {
+  for (const c of Object.values(collectionsByName)) {
     c.docs = [];
+    c.racyUpserts = false;
   }
 }

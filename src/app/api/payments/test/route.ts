@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { loadFinanceCredentials, callFinanceApi, describeKey } from "~/server/finance";
 import { buildPaymentsPayload } from "~/lib/payments";
@@ -23,7 +23,7 @@ function todayUtc(): string {
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
