@@ -10,7 +10,7 @@
     "default_path": "panel.html"
   },
   "externally_connectable": {
-    "matches": ["http://localhost/*", "https://www.eisenq.app/*", "https://eisenq.app/*"]
+    "matches": ["https://www.eisenq.app/*", "https://eisenq.app/*"]
   },
   "background": {
     "service_worker": "sw.js",
