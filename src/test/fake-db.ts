@@ -9,7 +9,9 @@
 
 import { ObjectId } from "mongodb";
 import type {
+  AccountDeletion,
   ChecklistItem,
+  CollectionName,
   Goal,
   MaintenanceItem,
   NotificationDeletion,
@@ -18,7 +20,7 @@ import type {
   UserSettings,
 } from "~/server/db/schema";
 
-type Doc = Record<string, unknown> & { _id?: ObjectId };
+type Doc = Record<string, unknown> & { _id?: ObjectId | string };
 type Filter = Record<string, unknown>;
 type Update = Record<string, Record<string, unknown> | undefined>;
 
@@ -309,19 +311,24 @@ export const notificationStatesCollection = new FakeCollection<
 export const notificationDeletionsCollection = new FakeCollection<
   Loose<NotificationDeletion>
 >();
+export const accountDeletionsCollection = new FakeCollection<
+  Loose<AccountDeletion>
+>();
 export const db = {};
 export const client = {};
 
+/** As ~/server/db's: every collection by its name in `collections`. */
+export const collectionsByName = {
+  tasks: tasksCollection,
+  goals: goalsCollection,
+  checklistItems: checklistItemsCollection,
+  maintenanceItems: maintenanceItemsCollection,
+  userSettings: userSettingsCollection,
+  notificationStates: notificationStatesCollection,
+  notificationDeletions: notificationDeletionsCollection,
+  accountDeletions: accountDeletionsCollection,
+} satisfies Record<CollectionName, unknown>;
+
 export function resetFakeDb() {
-  for (const c of [
-    tasksCollection,
-    goalsCollection,
-    checklistItemsCollection,
-    maintenanceItemsCollection,
-    userSettingsCollection,
-    notificationStatesCollection,
-    notificationDeletionsCollection,
-  ]) {
-    c.docs = [];
-  }
+  for (const c of Object.values(collectionsByName)) c.docs = [];
 }

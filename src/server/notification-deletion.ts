@@ -1,20 +1,14 @@
 import "server-only";
-import {
-  notificationDeletionsCollection,
-  notificationStatesCollection,
-  userSettingsCollection,
-} from "~/server/db";
+import { notificationDeletionsCollection } from "~/server/db";
 import { logNotifications } from "~/server/notification-access";
 import type { CallOptions, SocleClient } from "~/server/socle";
 
-// A deleted EisenQ account (legal's deletion rule, edwinder237/socle,
-// docs/privacy/eisenq-notifications-deletion.md, point 1). Clerk's
-// "user.deleted" event (POST /api/webhooks/clerk) calls deleteNotificationsFor:
-// - EisenQ deletes its own notification data for the person: the bell's
-//   per-id state, the notification settings, the copy of Socle's switches,
-//   the sent-today record and the test counter. Both switches are left off,
-//   so nothing is ever sent for that ID again.
-// - Then Socle deletes its stored choices and everything at delivery
+// Socle's part of a deleted account's erasure (legal's rules, edwinder237/socle,
+// docs/privacy/eisenq-notifications-deletion.md and
+// docs/privacy/eisenq-account-deletion.md). EisenQ's own part is
+// eraseAccount() in ~/server/account-erasure.ts, which calls deleteAtSocle
+// once EisenQ's data is gone:
+// - Socle deletes its stored choices and everything at delivery
 //   (POST /v1/notifications/recipients/delete).
 // - If Socle doesn't confirm, only the user ID waits in notificationDeletions,
 //   and the daily job retries it each run until Socle answers 204.
@@ -23,46 +17,12 @@ import type { CallOptions, SocleClient } from "~/server/socle";
 export const MAX_DELETIONS_PER_RUN = 20;
 
 /**
- * EisenQ's own notification data for the person, gone; both switches off for
- * good, and a tombstone (notificationsDeletedAt) so nothing writes them back.
- */
-export async function clearNotificationData(userId: string, now: Date) {
-  await notificationStatesCollection.deleteMany({ userId });
-  await userSettingsCollection.updateOne(
-    { userId },
-    {
-      $unset: {
-        notifications: "",
-        notificationDigest: "",
-        notificationTests: "",
-        clerkMissingSince: "",
-      },
-      $set: {
-        notificationChannels: { email: false, bell: false, checkedAt: now },
-        notificationsDeletedAt: now,
-        updatedAt: now,
-      },
-    },
-  );
-}
-
-/**
  * Puts the person on the deletions list (again), for the daily job to send
  * Socle's delete: after a failure, or after an event that reached Socle once
  * its delete had already run.
  */
 export async function requeueDeletion(userId: string, now: Date) {
   await keepPending(userId, now);
-}
-
-/** Whether the account's notifications were deleted (the tombstone). */
-export async function isNotificationsDeleted(userId: string): Promise<boolean> {
-  return (
-    (await userSettingsCollection.findOne(
-      { userId, notificationsDeletedAt: { $exists: true } },
-      { projection: { _id: 1 } },
-    )) !== null
-  );
 }
 
 async function keepPending(userId: string, now: Date) {
@@ -77,15 +37,20 @@ async function keepPending(userId: string, now: Date) {
   );
 }
 
-/** "deleted" once Socle confirmed; "pending" while the daily job still has to retry Socle. */
-export async function deleteNotificationsFor(
+/**
+ * Socle's delete for the person: "deleted" once Socle confirmed; "pending"
+ * while the daily job still has to retry it. With no Socle client (not set
+ * up, or no time left in a run), it's pending straight away.
+ */
+export async function deleteAtSocle(
   userId: string,
   socle: SocleClient | null,
   now = new Date(),
-  call: CallOptions = {},
+  call: CallOptions & { noClientReason?: string } = {},
 ): Promise<"deleted" | "pending"> {
-  await clearNotificationData(userId, now);
-  const result = socle ? await socle.deleteRecipient(userId, call) : null;
+  const result = socle
+    ? await socle.deleteRecipient(userId, { ...(call.timeoutMs !== undefined ? { timeoutMs: call.timeoutMs } : {}) })
+    : null;
   if (result?.kind === "deleted") {
     await notificationDeletionsCollection.deleteMany({ userId });
     return "deleted";
@@ -96,7 +61,7 @@ export async function deleteNotificationsFor(
     });
   else
     logNotifications("warn", "notification_deletion_pending", {
-      unreachable: result?.reason ?? "not-configured",
+      unreachable: result?.reason ?? call.noClientReason ?? "not-configured",
     });
   await keepPending(userId, now);
   return "pending";

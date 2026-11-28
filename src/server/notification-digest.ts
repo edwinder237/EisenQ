@@ -13,9 +13,8 @@ import {
   logNotifications,
   type AccountAddress,
 } from "~/server/notification-access";
+import { eraseAccount, eraseDocuments, isErased } from "~/server/account-erasure";
 import {
-  deleteNotificationsFor,
-  isNotificationsDeleted,
   requeueDeletion,
   retryPendingDeletions,
 } from "~/server/notification-deletion";
@@ -73,12 +72,13 @@ const MIN_CALL_MS = 500;
 // (digest_window_missed), reading at most 10 more pages.
 const RUN_EVERY_MS = 15 * 60_000;
 const MISSED_SCAN_PAGES = 10;
-// An account Clerk says it doesn't have (404) is deleted only on a second 404
-// at least an hour after the first, only if the same run also found someone
-// else in Clerk, and only if the run saw at most 5 404s. A run where Clerk
-// found nobody, or answered 404 for more than 5, looks like a Clerk key for
-// the wrong instance, not deletions: marks stay, and nobody is deleted.
-export const CLERK_MISSING_CONFIRM_MS = 60 * 60_000;
+// An account Clerk says it doesn't have (404) is erased only on a second 404
+// at least 24 hours after the first (legal's rule, point 5.5: a missed event
+// now erases someone's tasks), only if the same run also found someone else
+// in Clerk, and only if the run saw at most 5 404s. A run where Clerk found
+// nobody, or answered 404 for more than 5, looks like a Clerk key for the
+// wrong instance, not deletions: marks stay, and nobody is erased.
+export const CLERK_MISSING_CONFIRM_MS = 24 * 60 * 60_000;
 export const CLERK_MISSING_TRIP = 5;
 const FINAL: ReadonlySet<DigestRecord["status"]> = new Set([
   "sent",
@@ -179,7 +179,7 @@ export type DigestOutcome =
   | "no-email" // email on, but no verified address: nothing sent
   | "refused" // Socle refused it: not retried today
   | "missing-in-clerk" // Clerk answered 404: nothing sent; the run's end decides (settleMissing)
-  | "account-deleted" // deleted while the run was on them: nothing sent
+  | "account-deleted" // deleted (its tombstone), maybe while the run was on them: nothing sent, and anything that came back is erased
   | "unavailable"; // Socle or Clerk unreachable: the next run retries, same key
 
 export interface DigestRunSummary {
@@ -195,7 +195,7 @@ export interface DigestRunSummary {
   deletions?: { done: number; pending: number };
   /** When capped: people not reached whose window closes before the next run, so who get nothing today. */
   windowMissed?: number;
-  /** People Clerk answered 404 for: newly marked, deleted on a second 404, or none of it because Clerk looked misconfigured. */
+  /** People Clerk answered 404 for: newly marked, erased on a second 404 (deleted), or none of it because Clerk looked misconfigured. */
   clerkMissing?: { marked: number; deleted: number; misconfigured: boolean };
 }
 
@@ -333,6 +333,12 @@ async function digestFor(
   // A later day's already has its record (the send time moved past
   // midnight): an earlier day's never goes after it.
   if (ctx.digest && ctx.digest.day > today) return done("already-sent");
+  // A deleted account's document that came back (a write in flight while it
+  // was erased): nothing goes, and it's erased again now.
+  if (await isErased(userId)) {
+    await eraseDocuments(userId);
+    return done("account-deleted");
+  }
 
   const claim = await claimToday(userId, ctx.digest, today, now);
   if (!claim) return done("in-progress");
@@ -401,6 +407,12 @@ async function sendClaimed(
   { key, pinned, pin, settle, done }: Claimed,
 ): Promise<PersonResult> {
   const { userId, now } = ctx;
+  // Deleted while this run was on them (Clerk's event): nothing goes, and
+  // whatever this run wrote back is erased.
+  const erasedMeanwhile = async (calledSocle: boolean) => {
+    if (await isErased(userId)) await eraseDocuments(userId);
+    return done("account-deleted", calledSocle);
+  };
   // Out of run time before a call: the day stays open, same key, for the next run.
   const outOfTime = async (calledSocle: boolean) => {
     logNotifications("warn", "digest_out_of_time");
@@ -464,7 +476,7 @@ async function sendClaimed(
   const channels = channelsFrom(looked.choices);
   const kept = await saveChannelsCopy(userId, channels, now).catch(() => true);
   // Deleted while this run was on them (Clerk's event): nothing goes.
-  if (!kept) return done("account-deleted", true);
+  if (!kept) return erasedMeanwhile(true);
   if (!channels.email && !channels.bell) {
     await settle("opted-out");
     return done("opted-out", true);
@@ -494,16 +506,20 @@ async function sendClaimed(
   if (!pinned) {
     const { dueCount, comingUpCount, missedRoutinesCount } = counts;
     if (!(await pin({ dueCount, comingUpCount, missedRoutinesCount })))
-      return done("account-deleted", true);
+      return erasedMeanwhile(true);
   }
+  // The last look before the send, kept counts or not (legal's condition 1:
+  // a run holding today's counts would otherwise send once more).
+  if (await isErased(userId)) return erasedMeanwhile(true);
   // Once the event may have reached Socle: if the record is gone because the
-  // account was deleted meanwhile (Clerk's event), Socle's delete ran before
+  // account was erased meanwhile (Clerk's event), Socle's delete ran before
   // this event, so the ID goes back on the deletions list to run it again.
   const settleSent = async (status: DigestRecord["status"], nextKey?: string) => {
     const r = await settle(status, nextKey);
-    if (r.matchedCount === 0 && (await isNotificationsDeleted(userId))) {
+    if (r.matchedCount === 0 && (await isErased(userId))) {
       logNotifications("warn", "digest_sent_after_deletion");
       await requeueDeletion(userId, now);
+      await eraseDocuments(userId);
     }
   };
   let result = await socle.sendDigestEvent(event, { timeoutMs: opts.left() });
@@ -671,12 +687,12 @@ export async function runDigests(
 /**
  * The run's 404s from Clerk, once it knows how many. More than 5: Clerk looks
  * misconfigured (a key for the wrong instance, say), so nobody is marked or
- * deleted, and one warning gives the count. Otherwise each first 404 marks the
- * person (clerkMissingSince), and a 404 at least an hour after their mark
- * deletes their notifications, here and in Socle, but only if this run also
- * found someone else in Clerk. If it found nobody, the marks stay and nobody
- * is deleted (one line, the count), and a later run with a success does it.
- * Counts only in the logs.
+ * erased, and one warning gives the count. Otherwise each first 404 marks the
+ * person (clerkMissingSince), and a 404 at least 24 hours after their mark
+ * erases the account, here and in Socle (eraseAccount), but only if this run
+ * also found someone else in Clerk. If it found nobody, the marks stay and
+ * nobody is erased (one line, the count), and a later run with a success does
+ * it. Counts only in the logs.
  */
 async function settleMissing(
   missing: MissingInClerk[],
@@ -709,9 +725,13 @@ async function settleMissing(
         );
         marked += r.modifiedCount;
       } else if (found > 0 && confirmed({ userId, since })) {
-        // Socle's part may wait for the deletions' retries if time is short.
-        if (left() < MIN_CALL_MS) break;
-        await deleteNotificationsFor(userId, socle, now, { timeoutMs: left() });
+        // EisenQ's part always; Socle's waits for the deletions' retries if
+        // time is short.
+        const time = left();
+        await eraseAccount(userId, time >= MIN_CALL_MS ? socle : null, now, {
+          timeoutMs: time,
+          noClientReason: "out-of-time",
+        });
         deleted++;
       }
     } catch (err) {

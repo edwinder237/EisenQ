@@ -32,6 +32,7 @@ import {
   type ReminderLead,
 } from "~/lib/notifications/types";
 import { carriesOver, missedDates } from "~/lib/routine";
+import { isErased } from "~/server/account-erasure";
 import { normalizeMcpSettings } from "~/server/mcp-settings";
 import { ymdInZone } from "~/server/timezone";
 
@@ -147,15 +148,17 @@ export async function savePreferences(
 
 /**
  * Keeps EisenQ's copy of what Socle just answered for the person's email and
- * bell. Never for a deleted account (notificationsDeletedAt): a run in flight
- * while the account is deleted would otherwise write "bell on" back, and the
- * account would rejoin later runs. Answers false when it's deleted.
+ * bell. Never for a deleted account (its tombstone, or an older build's
+ * notificationsDeletedAt): a run in flight while the account is erased would
+ * otherwise make a fresh settings document, and the account would rejoin
+ * later runs. Answers false when it's deleted.
  */
 export async function saveChannelsCopy(
   userId: string,
   channels: { email: boolean; bell: boolean },
   now = new Date(),
 ): Promise<boolean> {
+  if (await isErased(userId)) return false;
   const copy = { notificationChannels: { ...channels, checkedAt: now }, updatedAt: now };
   const kept = await userSettingsCollection.updateOne(
     { userId, notificationsDeletedAt: { $exists: false } },

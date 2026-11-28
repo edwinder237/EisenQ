@@ -10,6 +10,8 @@ import { OTHER, OWNER, json, seedSettings } from "~/test/helpers";
 const testEnv = vi.hoisted(() => ({
   SOCLE_API_URL: "https://socle.test" as string | undefined,
   SOCLE_API_KEY: "k" as string | undefined,
+  // Keys the tombstones (~/server/account-erasure).
+  SETTINGS_ENCRYPTION_KEY: "0".repeat(64),
 }));
 
 vi.mock("~/server/db", () => import("~/test/fake-db"));

@@ -13,10 +13,7 @@ import {
   sendTestDigest,
 } from "~/server/notification-digest";
 import { createSocleClient } from "~/server/socle";
-import {
-  clearNotificationData,
-  deleteNotificationsFor,
-} from "~/server/notification-deletion";
+import { eraseAccount, isErased } from "~/server/account-erasure";
 import {
   applyAction,
   listNotifications,
@@ -24,6 +21,7 @@ import {
 } from "~/server/notification-service";
 import {
   checklistItemsCollection,
+  collectionsByName,
   maintenanceItemsCollection,
   notificationDeletionsCollection,
   notificationStatesCollection,
@@ -47,6 +45,8 @@ const testEnv = vi.hoisted(() => ({
   CRON_SECRET: undefined as string | undefined,
   SOCLE_API_URL: undefined as string | undefined,
   SOCLE_API_KEY: undefined as string | undefined,
+  // Keys the tombstones (~/server/account-erasure).
+  SETTINGS_ENCRYPTION_KEY: "0".repeat(64),
 }));
 
 vi.mock("~/server/db", () => import("~/test/fake-db"));
@@ -149,6 +149,14 @@ async function overdueTask(userId: string, title = "Overdue thing") {
 
 const record = async (userId: string) =>
   (await userSettingsCollection.findOne({ userId }))?.notificationDigest;
+
+/** How many documents hold the ID, in every collection. */
+async function left(userId: string): Promise<number> {
+  let n = 0;
+  for (const c of Object.values(collectionsByName))
+    n += await c.countDocuments({ userId });
+  return n;
+}
 
 let socle: FakeSocle;
 let logs: string[];
@@ -277,8 +285,8 @@ describe("the daily summary, for every account", () => {
       vi.mocked(clerkClient).mockResolvedValue(fakeClerk({ gone: [GONE] }) as never);
     });
 
-    it("is only marked at the first 404, deleted at a 404 an hour later in a run that finds someone else, and never sent to", async () => {
-      // Someone Clerk does find, due at 08:00: in the hour-later run.
+    it("is only marked at the first 404, erased at a 404 24 hours later in a run that finds someone else, and never sent to", async () => {
+      // Someone Clerk does find, due at 08:00: in the hour-later runs.
       const FOUND = "user_2foundFoundFound00007";
       await seedSettings(FOUND, { notifications: { digest: { sendAt: "08:00" } } });
       await overdueTask(FOUND);
@@ -302,24 +310,41 @@ describe("the daily summary, for every account", () => {
       expect(socle.calls).toEqual([]);
       expect(await notificationStatesCollection.countDocuments({ userId: GONE })).toBe(1);
 
-      // An hour after the first 404: deleted, here and in Socle, and nothing else reached Socle.
+      // An hour after the first 404, in a run that finds someone: still
+      // nothing, because a missed event now erases someone's tasks.
       expect(await run(at(60))).toMatchObject({
+        outcomes: { sent: 1, "missing-in-clerk": 1 },
+        clerkMissing: { marked: 0, deleted: 0 },
+      });
+      expect(gone()).toEqual([]);
+      expect(await left(GONE)).toBe(3);
+
+      // 24 hours on, in a run that finds nobody else: held.
+      expect(await run(at(24 * 60))).toMatchObject({
+        outcomes: { "missing-in-clerk": 1 },
+        clerkMissing: { marked: 0, deleted: 0 },
+      });
+      expect(logs.join("\n")).toContain('"event":"digest_clerk_deletions_held","count":1');
+      expect(gone()).toEqual([]);
+
+      // 24 hours and more, in a run that finds someone: erased, here and in
+      // Socle, and nothing else reached Socle.
+      expect(await run(at(25 * 60))).toMatchObject({
         outcomes: { sent: 1, "missing-in-clerk": 1 },
         clerkMissing: { marked: 0, deleted: 1 },
       });
       expect(gone()).toEqual([["/recipients/delete", GONE]]);
-      expect(await notificationStatesCollection.countDocuments({ userId: GONE })).toBe(0);
-      expect((await theirs())?.notificationChannels).toMatchObject({ email: false, bell: false });
-      expect((await theirs())?.notificationDigest).toBeUndefined();
+      expect(await left(GONE)).toBe(0);
+      expect(await isErased(GONE)).toBe(true);
 
       // From then on, they aren't read at all.
-      expect(await run(new Date("2026-11-28T12:05:00Z"))).toMatchObject({ scanned: 2 });
+      expect(await run(new Date("2026-11-29T12:05:00Z"))).toMatchObject({ scanned: 2 });
       expect(gone()).toHaveLength(1);
       expect(logs.join("\n")).toContain('"event":"digest_clerk_missing","marked":1,"deleted":0');
       expect(logs.join("\n")).not.toContain(GONE);
     });
 
-    it("deletes nobody with a Clerk key for the wrong instance: every look-up 404, twice, over an hour apart", async () => {
+    it("erases nobody with a Clerk key for the wrong instance: every look-up 404, twice, over 24 hours apart", async () => {
       // Two accounts due, and Clerk (another instance) has neither.
       await overdueTask(OWNER);
       vi.mocked(clerkClient).mockResolvedValue(fakeClerk({ gone: [OWNER, GONE] }) as never);
@@ -327,15 +352,15 @@ describe("the daily summary, for every account", () => {
         outcomes: { "missing-in-clerk": 2 },
         clerkMissing: { marked: 2, deleted: 0, misconfigured: false },
       });
-      expect(await run(at(70))).toMatchObject({
+      expect(await run(at(24 * 60 + 10))).toMatchObject({
         outcomes: { "missing-in-clerk": 2 },
         clerkMissing: { marked: 0, deleted: 0, misconfigured: false },
       });
-      // Nobody deleted, nothing sent, and the marks are kept.
+      // Nobody erased, nothing sent, and the marks are kept.
       expect(socle.calls).toEqual([]);
       for (const id of [OWNER, GONE]) {
         const doc = await userSettingsCollection.findOne({ userId: id });
-        expect(doc?.notificationsDeletedAt).toBeUndefined();
+        expect(await isErased(id)).toBe(false);
         expect(doc?.clerkMissingSince).toEqual(at(0));
         expect(await notificationStatesCollection.countDocuments({ userId: id })).toBe(id === GONE ? 1 : 0);
       }
@@ -346,12 +371,13 @@ describe("the daily summary, for every account", () => {
 
       // The key is fixed: Clerk finds the owner, so the real deletion goes through.
       vi.mocked(clerkClient).mockResolvedValue(fakeClerk({ gone: [GONE] }) as never);
-      expect(await run(at(80))).toMatchObject({
+      expect(await run(at(24 * 60 + 20))).toMatchObject({
         outcomes: { sent: 1, "missing-in-clerk": 1 },
         clerkMissing: { marked: 0, deleted: 1 },
       });
       expect(socle.to("/recipients/delete").map((c) => c.body.recipientId)).toEqual([GONE]);
       expect((await userSettingsCollection.findOne({ userId: OWNER }))?.clerkMissingSince).toBeUndefined();
+      expect(await left(GONE)).toBe(0);
     });
 
     it("has its mark cleared when Clerk finds the account again", async () => {
@@ -365,8 +391,9 @@ describe("the daily summary, for every account", () => {
 
     it("isn't acted on when more than 5 people get a 404 in one run: Clerk looks misconfigured", async () => {
       const ids = [1, 2, 3, 4, 5].map((n) => `user_2manyManyMany0000${n}`);
+      // Each first 404'd more than 24 hours ago: without the trip, all would go.
       for (const id of ids) {
-        await seedSettings(id, { clerkMissingSince: at(-120) });
+        await seedSettings(id, { clerkMissingSince: at(-25 * 60) });
         await overdueTask(id);
       }
       vi.mocked(clerkClient).mockResolvedValue(fakeClerk({ gone: [GONE, ...ids] }) as never);
@@ -374,11 +401,13 @@ describe("the daily summary, for every account", () => {
         outcomes: { "missing-in-clerk": 6 },
         clerkMissing: { marked: 0, deleted: 0, misconfigured: true },
       });
-      // Nobody marked, nobody deleted, nothing sent.
+      // Nobody marked, nobody erased, nothing sent.
       expect((await theirs())?.clerkMissingSince).toBeUndefined();
       expect(socle.calls).toEqual([]);
-      for (const id of ids)
-        expect((await userSettingsCollection.findOne({ userId: id }))?.notificationsDeletedAt).toBeUndefined();
+      for (const id of ids) {
+        expect(await isErased(id)).toBe(false);
+        expect(await left(id)).toBe(2);
+      }
       const all = logs.join("\n");
       expect(all.match(/digest_clerk_misconfigured/g)).toHaveLength(1);
       expect(all).toContain('"event":"digest_clerk_misconfigured","count":6');
@@ -726,12 +755,43 @@ describe("the daily summary, for every account", () => {
         .mockImplementation(async (filter, update, options) => {
           // Clerk's event lands just as the counts are kept.
           if (update.$set && "notificationDigest.counts" in update.$set)
-            await clearNotificationData(OWNER, AT_SEVEN);
+            await eraseAccount(OWNER, socle.socle, AT_SEVEN);
           return updateOne(filter, update, options);
         });
       expect(await run()).toMatchObject({ outcomes: { "account-deleted": 1 } });
       pinSpy.mockRestore();
       expect(socle.events()).toEqual([]);
+      expect(await left(OWNER)).toBe(0);
+    });
+
+    it("sends nothing with the day's kept counts once the account is erased, and recreates nothing (legal's condition 1)", async () => {
+      await seedDay();
+      // An earlier run kept today's counts with its key, and Socle was down.
+      await userSettingsCollection.updateOne(
+        { userId: OWNER },
+        {
+          $set: {
+            notificationDigest: {
+              day: "2026-11-27",
+              key: "00000000-0000-4000-8000-000000000000",
+              status: "pending",
+              counts: { dueCount: 2, comingUpCount: 1, missedRoutinesCount: 0 },
+            },
+          },
+        },
+      );
+      const lookup = socle.socle.lookupPreferences.bind(socle.socle);
+      vi.spyOn(socle.socle, "lookupPreferences").mockImplementation(async (id, call) => {
+        // Clerk's event lands while Socle is asked about them: the record,
+        // and every other document, are gone.
+        await eraseAccount(OWNER, socle.socle, AT_SEVEN);
+        return lookup(id, call);
+      });
+      expect(await run()).toMatchObject({ outcomes: { "account-deleted": 1 } });
+      expect(socle.events()).toEqual([]);
+      // Not even the copy of Socle's switches came back.
+      expect(await left(OWNER)).toBe(0);
+      expect(await run(new Date("2026-11-27T12:20:00Z"))).toMatchObject({ scanned: 0 });
     });
 
     it("but a new key, after Socle asked for the address, goes with fresh counts", async () => {
@@ -832,28 +892,24 @@ describe("the daily summary, for every account", () => {
     ).toMatchObject({ scanned: 0, capped: true });
   });
 
-  it("an account deleted while the run is on it isn't written back, sent to, or read again", async () => {
+  it("an account erased while the run is on it isn't written back, sent to, or read again", async () => {
     await seedSettings(OTHER);
     await overdueTask(OTHER);
     await overdueTask(OWNER);
     const lookup = socle.socle.lookupPreferences.bind(socle.socle);
     vi.spyOn(socle.socle, "lookupPreferences").mockImplementation(async (id) => {
       // Clerk's event arrives just as Socle is asked about them.
-      if (id === OTHER) await clearNotificationData(OTHER, AT_SEVEN);
+      if (id === OTHER) await eraseAccount(OTHER, socle.socle, AT_SEVEN);
       return lookup(id);
     });
     expect(await run()).toMatchObject({
       outcomes: { sent: 1, "account-deleted": 1 },
     });
     expect(socle.events().map((e) => e.recipient.id)).toEqual([OWNER]);
-    const theirs = await userSettingsCollection.findOne({ userId: OTHER });
-    expect(theirs?.notificationChannels).toMatchObject({ email: false, bell: false });
-    expect(theirs?.notificationsDeletedAt).toEqual(AT_SEVEN);
+    expect(await left(OTHER)).toBe(0);
     // The copy can't be revived by anyone else either.
     expect(await saveChannelsCopy(OTHER, { email: false, bell: true })).toBe(false);
-    expect(
-      (await userSettingsCollection.findOne({ userId: OTHER }))?.notificationChannels,
-    ).toMatchObject({ bell: false });
+    expect(await userSettingsCollection.findOne({ userId: OTHER })).toBeNull();
     expect(await run(new Date("2026-11-28T12:05:00Z"))).toMatchObject({ scanned: 1 });
   });
 
@@ -901,7 +957,7 @@ describe("the daily summary, for every account", () => {
     const send = socle.socle.sendDigestEvent.bind(socle.socle);
     const sendSpy = vi.spyOn(socle.socle, "sendDigestEvent").mockImplementation(async (event, call) => {
       // Clerk's event lands, and Socle's delete runs, just before this send reaches Socle.
-      if (event.recipient.id === OTHER) await deleteNotificationsFor(OTHER, socle.socle, AT_SEVEN);
+      if (event.recipient.id === OTHER) await eraseAccount(OTHER, socle.socle, AT_SEVEN);
       return send(event, call);
     });
     await run();
@@ -910,8 +966,10 @@ describe("the daily summary, for every account", () => {
       "/recipients/delete",
       "/events",
     ]);
-    // Back on the deletions list, so the stray event's traces go too.
+    // Back on the deletions list, so the stray event's traces go too, and
+    // nothing else of theirs is left.
     expect(await notificationDeletionsCollection.findOne({ userId: OTHER })).toMatchObject({ userId: OTHER });
+    expect(await left(OTHER)).toBe(1);
     expect(logs.join("\n")).toContain('"event":"digest_sent_after_deletion"');
     expect(logs.join("\n")).not.toContain(OTHER);
 
