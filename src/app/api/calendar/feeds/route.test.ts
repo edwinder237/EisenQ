@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { auth } from "@clerk/nextjs/server";
 import { encrypt } from "~/server/crypto";
@@ -64,5 +66,13 @@ describe("POST /api/calendar/feeds: whose feeds", () => {
 
   it("answers 401 to someone signed out", async () => {
     expect((await post(null, { timezone: "UTC" })).status).toBe(401);
+  });
+});
+
+describe("GET /api/calendar", () => {
+  // It took a secret feed address in the query string, where logs and caches
+  // keep it, and answered with a publicly cacheable response. Nothing used it.
+  it("no longer exists", () => {
+    expect(existsSync(fileURLToPath(new URL("../route.ts", import.meta.url)))).toBe(false);
   });
 });
