@@ -9,6 +9,7 @@ import { AiConnectorsPanel, DEFAULT_MCP_CONFIG, browserTimeZone, mcpConfigEqual,
 import { DelegateQuadrant } from "~/components/DelegateQuadrant";
 import { useConfirm } from "~/components/ConfirmDialog";
 import { SocleBell } from "~/vendor/socle-bell";
+import { BELL_APPEARANCE, BELL_LABELS, BELL_MARK_DONE_TYPES } from "~/components/notifications-bell-theme";
 import { bellFooterText } from "~/lib/notifications/footer";
 import { NotificationsSettings, notificationPrefsEqual } from "~/components/NotificationsSettings";
 import { ReminderPicker } from "~/components/ReminderPicker";
@@ -4132,16 +4133,20 @@ export default function HomePage() {
               )}
               {notifApi && (
                 // Socle's bell (src/vendor/socle-bell, never edited here): EisenQ's
-                // reminders, plus the notices sent through Socle in live mode.
+                // reminders, plus the notices sent through Socle in live mode, in
+                // EisenQ's own look and words (notifications-bell-theme.ts).
                 <SocleBell
                   sessionUrl={notifMode === "live" ? "/api/notifications/bell-session" : null}
                   reminders={notifApi}
                   refreshKey={notifRefreshKey}
                   onOpen={openNotificationTarget}
                   onMarkDone={(target) => { if (target.type !== "task") return; const t = tasks.find(x => x._id === target.id); if (t && t.status !== "completed") void handleToggleComplete(t); }}
+                  markDoneTypes={BELL_MARK_DONE_TYPES}
                   onOpenSettings={() => openSettings("notifications")}
                   onOpenChange={(open) => { if (open) refreshBellFooter(); }}
                   footer={bellFooter}
+                  appearance={BELL_APPEARANCE}
+                  labels={BELL_LABELS}
                 />
               )}
               <button className="navbtn" onClick={() => setIsCalendarDrawerOpen(true)} title="Today's calendar">
