@@ -1,7 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { tasksCollection, userSettingsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import {
   loadMyndlistCredentials,
   callMyndlist,
@@ -35,7 +36,7 @@ const patchSchema = z.object({
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id } = await params;
@@ -72,7 +73,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id } = await params;
@@ -88,6 +89,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
     // The gate lives here, not in Myndlist, which has no field for it.
     if (blockCompletion !== undefined) {
+      await refuseErased(userId);
       await userSettingsCollection.updateOne(
         { userId },
         {
@@ -142,7 +144,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
 export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id } = await params;

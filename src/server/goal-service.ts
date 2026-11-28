@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { goalsCollection, tasksCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import type { Goal, GoalPeriodType } from "~/server/db/schema";
 import { TaskServiceError, definedOnly } from "~/server/task-service";
 
@@ -152,6 +153,7 @@ export async function createGoal(userId: string, body: CreateGoalInput): Promise
     updatedAt: now,
   };
 
+  await refuseErased(userId);
   const result = await goalsCollection.insertOne(newGoal);
   const inserted = await goalsCollection.findOne({ _id: result.insertedId, userId });
   if (!inserted) throw new TaskServiceError("Failed to create goal", 500);

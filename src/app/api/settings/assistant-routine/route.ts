@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { forgetRoutine, normalizeRoutineUrl, routineStatus, saveRoutine } from "~/server/assistant-routine";
 
@@ -14,13 +14,13 @@ const putSchema = z.object({
 });
 
 export async function GET() {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   return NextResponse.json(await routineStatus(userId), { headers: NO_STORE });
 }
 
 export async function PUT(request: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const parsed = putSchema.safeParse(await request.json().catch(() => null));
@@ -43,7 +43,7 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE() {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await forgetRoutine(userId);
   return NextResponse.json({ connected: false }, { headers: NO_STORE });

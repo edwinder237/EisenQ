@@ -1,7 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { userSettingsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import { encrypt, decrypt } from "~/server/crypto";
 import { NOT_CONFIGURED, icalFeedStatus, secretStatus, type SecretStatus } from "~/lib/secret-status";
 import { mcpResourceUrl, mcpSettingsUpdateSchema, mcpUpdateToSet, normalizeMcpSettings } from "~/server/mcp-settings";
@@ -50,7 +51,7 @@ function plain(enc: string | undefined): string {
 // can show "configured · …last4". The routes that use them read them here.
 export async function GET() {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -83,7 +84,7 @@ export async function GET() {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -150,6 +151,7 @@ export async function PUT(request: NextRequest) {
     };
     if (Object.keys(unset).length) update.$unset = unset;
 
+    await refuseErased(userId);
     await userSettingsCollection.updateOne({ userId }, update, { upsert: true });
 
     return NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });

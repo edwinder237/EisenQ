@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { tasksCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import type { Task } from "~/server/db/schema";
 import { findUserIdByCaptureToken } from "~/server/capture-token";
 import { extensionJson as json, extensionPreflight } from "~/server/extension-cors";
@@ -131,6 +132,7 @@ export async function POST(request: NextRequest) {
       // filters both on null, so either would hide the task from the matrix.
     };
 
+    await refuseErased(userId);
     const result = await tasksCollection.insertOne(newTask);
     return json({ task: { ...newTask, _id: result.insertedId }, deduped: false }, 201, origin);
   } catch {

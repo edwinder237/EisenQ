@@ -13,7 +13,7 @@ import {
   logNotifications,
   type AccountAddress,
 } from "~/server/notification-access";
-import { eraseAccount, eraseDocuments, isErased } from "~/server/account-erasure";
+import { eraseAccount, eraseDocuments, isErased, refuseErased, sweepErased } from "~/server/account-erasure";
 import {
   requeueDeletion,
   retryPendingDeletions,
@@ -197,6 +197,8 @@ export interface DigestRunSummary {
   windowMissed?: number;
   /** People Clerk answered 404 for: newly marked, erased on a second 404 (deleted), or none of it because Clerk looked misconfigured. */
   clerkMissing?: { marked: number; deleted: number; misconfigured: boolean };
+  /** Only when there was any: documents erased again under a tombstoned ID, and tombstones past their days. */
+  erasure?: { swept: number; expired: number };
 }
 
 export interface DigestRunOptions {
@@ -591,10 +593,11 @@ export async function runDigests(
   const maxPeople = opts.maxPeople ?? MAX_PEOPLE_PER_RUN;
   const budgetMs = opts.budgetMs ?? RUN_BUDGET_MS;
   const finish = (summary: DigestRunSummary) => {
-    const { outcomes, deletions, clerkMissing, ...rest } = summary;
+    const { outcomes, deletions, clerkMissing, erasure, ...rest } = summary;
     logNotifications("info", "digest_run", {
       ...rest,
       ...outcomes,
+      ...(erasure ? { erasureSwept: erasure.swept, tombstonesExpired: erasure.expired } : {}),
       ...(deletions
         ? { deletionsDone: deletions.done, deletionsPending: deletions.pending }
         : {}),
@@ -609,8 +612,13 @@ export async function runDigests(
     return summary;
   };
 
+  // First, EisenQ's own database: anything that came back under a deleted
+  // account's ID is erased again, and old tombstones go (legal's rule, 5.4).
+  const { swept, expired } = await sweepErased(now);
+  const erasure = swept + expired > 0 ? { erasure: { swept, expired } } : {};
+
   const socle = opts.socle;
-  if (!socle) return finish({ status: "off", reason: "socle-not-configured" });
+  if (!socle) return finish({ status: "off", reason: "socle-not-configured", ...erasure });
   const left = () => Math.max(0, RUN_DEADLINE_MS - elapsed());
   const missing: MissingInClerk[] = [];
   const clerk = { found: 0 };
@@ -681,6 +689,7 @@ export async function runDigests(
     deletions,
     ...(capped ? { windowMissed: windowMissed.count } : {}),
     ...(clerkMissing ? { clerkMissing } : {}),
+    ...erasure,
   });
 }
 
@@ -815,6 +824,7 @@ async function takeTestSlot(
   day: string,
   now: Date,
 ): Promise<boolean> {
+  await refuseErased(userId);
   await userSettingsCollection.updateOne(
     { userId },
     { $setOnInsert: { userId, createdAt: now, updatedAt: now } },

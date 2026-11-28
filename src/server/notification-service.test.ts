@@ -231,6 +231,8 @@ describe("GET /api/notifications", () => {
       OWNER,
     );
     expect(res.status).toBe(200);
+    // The answer streams: the tool has run once it's read.
+    expect(await res.text()).toContain("Added");
     const created = await tasksCollection.findOne({
       userId: OWNER,
       title: "Renew passport",

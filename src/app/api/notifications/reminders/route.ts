@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { itemReminderSchema } from "~/lib/notifications/schema";
 import { badRequest } from "~/server/notifications-http";
 import { NotificationError, getItemReminder, setItemReminder } from "~/server/notification-service";
@@ -19,7 +19,7 @@ function errorResponse(err: unknown) {
  * have no override yet, so they always answer null.
  */
 export async function GET(req: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const kind = req.nextUrl.searchParams.get("kind");
   const itemId = req.nextUrl.searchParams.get("itemId");
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
 
 /** PUT /api/notifications/reminders  ItemReminder → ItemReminder */
 export async function PUT(req: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = itemReminderSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return badRequest(parsed.error.issues);

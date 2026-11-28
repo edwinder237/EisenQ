@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { describeKey } from "~/server/crypto";
 import { loadMyndlistCredentials, callMyndlist, normaliseBase } from "~/server/myndlist";
@@ -18,7 +18,7 @@ interface MeResponse { user?: { name?: string; email?: string } }
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

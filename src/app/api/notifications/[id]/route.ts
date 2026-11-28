@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { notificationActionSchema } from "~/lib/notifications/schema";
 import { badRequest } from "~/server/notifications-http";
 import { NotificationError, applyAction } from "~/server/notification-service";
@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
  * Anything hidden is also left out of the next daily email.
  */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await params;
   const parsed = notificationActionSchema.safeParse(await req.json().catch(() => null));

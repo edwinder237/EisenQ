@@ -1,5 +1,5 @@
 import { type NextRequest } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { NextResponse } from "next/server";
 import { bulkActionSchema } from "~/lib/notifications/schema";
 import { badRequest } from "~/server/notifications-http";
@@ -18,7 +18,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * ~/server/notification-service.ts.
  */
 export async function GET() {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     return NextResponse.json(await listNotifications(userId), { headers: NO_STORE });
@@ -34,7 +34,7 @@ export async function GET() {
  *  - clear_fyi: every listed "fyi" item hidden for good. Never touches "needs".
  */
 export async function POST(req: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = bulkActionSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return badRequest(parsed.error.issues);

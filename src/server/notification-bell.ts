@@ -1,5 +1,6 @@
 import "server-only";
 import { userSettingsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import { logNotifications } from "~/server/notification-access";
 import type { SocleClient } from "~/server/socle";
 
@@ -33,12 +34,14 @@ export async function bellSessionFor(
   );
   // Every account that opens the dashboard has a settings record, so the
   // daily job reaches it too (its summary's copy in the bell).
-  if (!doc)
+  if (!doc) {
+    await refuseErased(userId);
     await userSettingsCollection.updateOne(
       { userId },
       { $setOnInsert: { userId, createdAt: now, updatedAt: now } },
       { upsert: true },
     );
+  }
   if (doc?.notificationChannels?.bell === false) return { session: null };
   // Preview and local builds: reminders only.
   if (!socle) return { session: null };

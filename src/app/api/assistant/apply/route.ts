@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { QUADRANT_NAMES, SERVER_APPLIED_ACTIONS, TaskServiceError, applySuggestion } from "~/server/task-service";
 import { logActivity } from "~/server/mcp-settings";
@@ -27,7 +27,7 @@ const DESCRIBE: Record<(typeof SERVER_APPLIED_ACTIONS)[number], (v: string) => s
 };
 
 export async function POST(request: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const parsed = schema.safeParse(await request.json().catch(() => null));

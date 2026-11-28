@@ -4,6 +4,7 @@ import type { Collection } from "mongodb";
 import { env } from "~/env";
 import { accountDeletionsCollection, collectionsByName } from "~/server/db";
 import type { CollectionName } from "~/server/db/schema";
+import { logNotifications } from "~/server/notification-access";
 import { deleteAtSocle } from "~/server/notification-deletion";
 import type { CallOptions, SocleClient } from "~/server/socle";
 
@@ -19,6 +20,14 @@ import type { CallOptions, SocleClient } from "~/server/socle";
 // database throws, so the webhook answers 500 and Clerk sends the event again.
 // Every step can run again: a repeated event, an unknown ID or a run after a
 // partial failure end in the same state.
+//
+// Nothing comes back (point 5.3): every path that can create a document for
+// a person refuses a tombstoned ID. Clerk-session routes take the ID from
+// sessionUserId() (~/server/session.ts); MCP, capture and the cron check
+// isErased(); and each insert or upsert that holds a userId calls
+// refuseErased() just before it writes, for a request already under way when
+// the account went. Each cron run also sweeps (sweepErased): anything that
+// came back under a tombstoned ID is erased again.
 //
 // Nothing about the person is logged: counts and outcomes only.
 
@@ -88,6 +97,22 @@ export async function isErased(userId: string): Promise<boolean> {
   );
 }
 
+/** Thrown by refuseErased(): the account was deleted, so nothing may be written for it. */
+export class AccountErased extends Error {
+  override name = "AccountErased";
+  constructor() {
+    super("This account was deleted.");
+  }
+}
+
+/**
+ * For every path that creates a document for a person (an insert, or an
+ * upsert that sets userId): throws AccountErased for a deleted account's ID.
+ */
+export async function refuseErased(userId: string): Promise<void> {
+  if (await isErased(userId)) throw new AccountErased();
+}
+
 /** The tombstone, once: a repeated event keeps the first day. */
 async function writeTombstone(userId: string, now: Date) {
   await accountDeletionsCollection.updateOne(
@@ -119,4 +144,39 @@ export async function eraseAccount(
   await writeTombstone(userId, now);
   await eraseDocuments(userId);
   return (await deleteAtSocle(userId, socle, now, call)) === "deleted" ? "erased" : "pending";
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Each cron run's sweep (the rule's point 5.4):
+ * - tombstones older than TOMBSTONE_DAYS are deleted;
+ * - every account ID still in the database is read once, and anything held
+ *   under a tombstoned one (a write that was under way when the account
+ *   went) is erased again, with a count in the log if there was any.
+ * Answers the accounts that remain, for the backstop, and the counts.
+ */
+export async function sweepErased(now = new Date()): Promise<{ live: string[]; swept: number; expired: number }> {
+  const oldest = new Date(now.getTime() - TOMBSTONE_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const { deletedCount: expired } = await accountDeletionsCollection.deleteMany({ deletedOn: { $lt: oldest } });
+  if (expired > 0) logNotifications("info", "account_tombstones_expired", { count: expired });
+
+  const ids = new Set<string>();
+  for (const collection of ERASED)
+    for (const id of await collection.distinct("userId"))
+      if (typeof id === "string" && id !== "") ids.add(id);
+  const byTombstone = new Map([...ids].map((id) => [tombstoneId(id), id]));
+  const tombstoned =
+    byTombstone.size === 0
+      ? []
+      : await accountDeletionsCollection
+          .find({ _id: { $in: [...byTombstone.keys()] } }, { projection: { _id: 1 } })
+          .toArray();
+  let swept = 0;
+  for (const { _id } of tombstoned) {
+    swept += await eraseDocuments(byTombstone.get(_id)!);
+    byTombstone.delete(_id);
+  }
+  if (swept > 0) logNotifications("warn", "account_erasure_swept", { count: swept });
+  return { live: [...byTombstone.values()], swept, expired };
 }

@@ -1,7 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { maintenanceItemsCollection } from "~/server/db";
+import { refuseErased } from "~/server/account-erasure";
 import { ObjectId } from "mongodb";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { markMaintenanceDone, routineGateMessage } from "~/server/routine-links";
 
@@ -26,7 +27,7 @@ const updateSchema = z.object({
 
 export async function GET() {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const items = await maintenanceItemsCollection
@@ -42,7 +43,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const parsed = createSchema.safeParse(await request.json());
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
     }
 
     const now = new Date();
+    await refuseErased(userId);
     const result = await maintenanceItemsCollection.insertOne({
       ...parsed.data,
       userId,
@@ -67,7 +69,7 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const parsed = updateSchema.safeParse(await request.json());
@@ -99,7 +101,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { searchParams } = new URL(request.url);
@@ -116,7 +118,7 @@ export async function DELETE(request: NextRequest) {
 // PATCH — mark as done (resets the timer)
 export async function PATCH(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const body = z.object({

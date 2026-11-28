@@ -1129,6 +1129,8 @@ describe("the daily summary, for every account", () => {
       OTHER,
     );
     expect(res.status).toBe(200);
+    // The answer streams: the tool has run once it's read.
+    expect(await res.text()).toContain("Added");
     expect(
       (await tasksCollection.findOne({ userId: OTHER, title: "Renew passport" }))
         ?.source,

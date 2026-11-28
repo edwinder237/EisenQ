@@ -2,8 +2,9 @@
 // MongoDB operations EisenQ's notification code and task service use, with
 // MongoDB's meaning: { field: null } matches null or missing, dot paths,
 // $ne / $in / $nin / $exists / $gt(e) / $lt(e) / $or / $and (ObjectIds compare
-// in creation order, as MongoDB's do), sort and limit, and the updates
-// $set / $unset / $setOnInsert / $inc with upsert. Projections are ignored.
+// in creation order, as MongoDB's do), sort and limit, distinct, and the
+// updates $set / $unset / $setOnInsert / $inc with upsert. Projections are
+// ignored.
 //
 // Use it with: vi.mock("~/server/db", () => import("~/test/fake-db"));
 
@@ -207,6 +208,15 @@ export class FakeCollection<T extends Doc = Doc> {
 
   find(filter: Filter = {}, _options?: unknown) {
     return new Cursor(this.docs.filter((d) => matches(d, filter)));
+  }
+
+  async distinct(field: string, filter: Filter = {}) {
+    const values: unknown[] = [];
+    for (const d of this.docs.filter((x) => matches(x, filter))) {
+      const v = getPath(d, field);
+      if (v !== undefined && !values.some((x) => same(x, v))) values.push(v);
+    }
+    return values;
   }
 
   async countDocuments(filter: Filter = {}) {

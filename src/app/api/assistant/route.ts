@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { AssistantError, hasAssistantKey, runAssistant } from "~/server/assistant";
 
@@ -21,7 +21,7 @@ const requestSchema = z.object({
 
 // Whether the assistant is usable (a Claude key is saved). Never returns the key.
 export async function GET() {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     return NextResponse.json({ enabled: await hasAssistantKey(userId) }, { headers: { "Cache-Control": "no-store" } });
@@ -31,7 +31,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { userId } = await auth();
+  const userId = await sessionUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));

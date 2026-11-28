@@ -1,5 +1,6 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { CLIENT_INFO_META_KEY, createMcpHandler } from "@modelcontextprotocol/server";
+import { isErased } from "~/server/account-erasure";
 import { buildMcpServer, type McpCallContext } from "~/server/mcp-server";
 import { loadMcpSettings, mcpMetadataUrl, touchClient } from "~/server/mcp-settings";
 import { friendlyAppName } from "~/lib/task-source";
@@ -73,6 +74,9 @@ async function clientNameFrom(req: Request, clientId: string): Promise<string | 
 
 /** Serves one MCP request for a caller whose token has already been verified. */
 export async function handleVerifiedMcpRequest(req: Request, authInfo: AuthInfo, userId: string): Promise<Response> {
+  // A deleted account: whether Clerk revokes its apps' OAuth tokens is
+  // unverified, so a token still alive gets the same answer as no account.
+  if (await isErased(userId)) return unauthorized();
   const { mcp: settings, autoArchiveCompleted } = await loadMcpSettings(userId);
   if (!settings.enabled) {
     return refused("AI connectors are switched off in EisenQ. Turn them on in Settings → Integrations → AI connectors.");

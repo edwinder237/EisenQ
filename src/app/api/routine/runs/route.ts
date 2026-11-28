@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { sessionUserId } from "~/server/session";
 import { z } from "zod";
 import { ensureRoutineRuns } from "~/server/routine-runs";
 
@@ -11,7 +11,7 @@ const bodySchema = z.object({ today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await auth();
+    const userId = await sessionUserId();
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const parsed = bodySchema.safeParse(await request.json());

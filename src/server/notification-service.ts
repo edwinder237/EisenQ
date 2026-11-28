@@ -32,7 +32,7 @@ import {
   type ReminderLead,
 } from "~/lib/notifications/types";
 import { carriesOver, missedDates } from "~/lib/routine";
-import { isErased } from "~/server/account-erasure";
+import { isErased, refuseErased } from "~/server/account-erasure";
 import { normalizeMcpSettings } from "~/server/mcp-settings";
 import { ymdInZone } from "~/server/timezone";
 
@@ -136,6 +136,7 @@ export async function savePreferences(
   now = new Date(),
 ) {
   // The digest needs no rescheduling: the cron reads sendAt on every run.
+  await refuseErased(userId);
   await userSettingsCollection.updateOne(
     { userId },
     {
@@ -487,6 +488,8 @@ export async function applyAction(
 ) {
   const group = groupOfId(id);
   if (!group) throw new NotificationError("Unknown notification", 404);
+  // Each action below upserts the person's state for the id.
+  await refuseErased(userId);
   const filter = { userId, id };
 
   if (action.action === "read") {
@@ -541,6 +544,7 @@ export async function applyBulk(
       ? items.filter((n) => !n.readAt)
       : items.filter((n) => n.group === "fyi");
   if (targets.length === 0) return;
+  await refuseErased(userId);
   await notificationStatesCollection.bulkWrite(
     targets.map((n) => ({
       updateOne: {
