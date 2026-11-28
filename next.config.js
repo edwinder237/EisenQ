@@ -1,7 +1,4 @@
-/**
- * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially useful
- * for Docker builds.
- */
+// Importing src/env.js checks every variable when the app builds.
 import { env } from "./src/env.js";
 import { securityHeaders } from "./src/security-headers.js";
 

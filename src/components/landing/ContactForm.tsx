@@ -3,6 +3,7 @@
 import { useState, useCallback } from "react";
 import { Send, CheckCircle, AlertCircle } from "lucide-react";
 import { Turnstile } from "~/components/Turnstile";
+import { env } from "~/env";
 
 type FormStatus = "idle" | "submitting" | "success" | "error";
 
@@ -13,7 +14,7 @@ export function ContactForm() {
   const [status, setStatus] = useState<FormStatus>("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
-  const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+  const siteKey = env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
   const handleTurnstileVerify = useCallback((token: string) => {
     setTurnstileToken(token);

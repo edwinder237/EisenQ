@@ -1,11 +1,11 @@
 import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
 
+// Every environment variable EisenQ reads, checked when the app builds and
+// starts. Code reads them through `env`; a NEXT_PUBLIC_ value read straight
+// from process.env (Next inlines it) is still listed here.
+// src/leftovers.test.ts fails on a variable read anywhere but here.
 export const env = createEnv({
-  /**
-   * Specify your server-side environment variables schema here. This way you can ensure the app
-   * isn't built with invalid env vars.
-   */
   server: {
     DATABASE_URL: z.string().url(),
     SETTINGS_ENCRYPTION_KEY: z
@@ -25,17 +25,20 @@ export const env = createEnv({
     // The signing secret of EisenQ's Clerk webhook for "user.deleted"
     // (POST /api/webhooks/clerk). Optional: without it the route answers 404.
     CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
-    // AI connectors (src/server/mcp-auth.ts). Both optional and unset by
-    // default. MCP_NO_AUDIENCE_CLIENT_IDS: the OAuth client IDs, comma
-    // separated, whose tokens may come without an audience (Muse's, for one).
-    // Unset, such tokens are accepted and logged. MCP_REQUIRED_SCOPE: a scope
-    // every connector token must carry, once one is set up in Clerk.
+    // The contact form's Cloudflare Turnstile check (src/lib/turnstile.ts).
+    // Without it the form is refused, except on `pnpm dev`.
+    TURNSTILE_SECRET_KEY: z.string().optional(),
     // "true" enforces the Content Security Policy; otherwise it is only
-    // reported (src/security-headers.js). Read at build time: redeploy after
-    // changing it.
+    // reported (src/security-headers.js, docs/security-headers.md). Read at
+    // build time: redeploy after changing it.
     CSP_ENFORCE: z.enum(["true", "false"]).optional(),
-    // The site address AI connectors use, without a path. Optional: unset
+    // AI connectors (docs/integrations/mcp.md). All optional and unset by
+    // default. MCP_ORIGIN: the site address they use, without a path; unset
     // means https://www.eisenq.app (src/server/mcp-settings.ts).
+    // MCP_NO_AUDIENCE_CLIENT_IDS: the OAuth client IDs, comma separated,
+    // whose tokens may come without an audience (Muse's, for one); unset,
+    // such tokens are accepted and logged. MCP_REQUIRED_SCOPE: a scope every
+    // connector token must carry, once one is set up in Clerk.
     MCP_ORIGIN: z.string().url().startsWith("https://").optional(),
     MCP_NO_AUDIENCE_CLIENT_IDS: z.string().optional(),
     MCP_REQUIRED_SCOPE: z
@@ -44,21 +47,23 @@ export const env = createEnv({
       .optional(),
   },
 
-  /**
-   * Specify your client-side environment variables schema here. This way you can ensure the app
-   * isn't built with invalid env vars. To expose them to the client, prefix them with
-   * `NEXT_PUBLIC_`.
-   */
+  // Public values, inlined into the browser bundle at build time.
   client: {
     // Clerk's publishable key. Clerk reads it itself; the CSP reads its
     // Frontend API host from it (src/security-headers.js).
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: z.string().regex(/^pk_(test|live)_/).optional(),
+    // The contact form's Turnstile widget. Without it the form shows no check.
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: z.string().optional(),
+    // "off" turns notifications off for the whole build; "mock" works on
+    // `pnpm dev` only (src/lib/notifications/client.ts). Unset: live.
+    NEXT_PUBLIC_NOTIFICATIONS_MODE: z.enum(["live", "off", "mock"]).optional(),
+    // /privacy (src/lib/privacy-notice.ts): published only with a contact
+    // address; the person in charge's name is optional.
+    NEXT_PUBLIC_PRIVACY_CONTACT: z.string().optional(),
+    NEXT_PUBLIC_PRIVACY_OFFICER: z.string().optional(),
   },
 
-  /**
-   * You can't destruct `process.env` as a regular object in the Next.js edge runtimes (e.g.
-   * middlewares) or client-side so we need to destruct manually.
-   */
+  // Listed one by one: Next only inlines process.env.NAME written out in full.
   runtimeEnv: {
     DATABASE_URL: process.env.DATABASE_URL,
     SETTINGS_ENCRYPTION_KEY: process.env.SETTINGS_ENCRYPTION_KEY,
@@ -67,20 +72,19 @@ export const env = createEnv({
     SOCLE_API_KEY: process.env.SOCLE_API_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
+    TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
     CSP_ENFORCE: process.env.CSP_ENFORCE,
     MCP_ORIGIN: process.env.MCP_ORIGIN,
     MCP_NO_AUDIENCE_CLIENT_IDS: process.env.MCP_NO_AUDIENCE_CLIENT_IDS,
     MCP_REQUIRED_SCOPE: process.env.MCP_REQUIRED_SCOPE,
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY,
+    NEXT_PUBLIC_NOTIFICATIONS_MODE: process.env.NEXT_PUBLIC_NOTIFICATIONS_MODE,
+    NEXT_PUBLIC_PRIVACY_CONTACT: process.env.NEXT_PUBLIC_PRIVACY_CONTACT,
+    NEXT_PUBLIC_PRIVACY_OFFICER: process.env.NEXT_PUBLIC_PRIVACY_OFFICER,
   },
-  /**
-   * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially
-   * useful for Docker builds.
-   */
+  // Tests and placeholder builds skip the checks (SKIP_ENV_VALIDATION=1).
   skipValidation: !!process.env.SKIP_ENV_VALIDATION,
-  /**
-   * Makes it so that empty strings are treated as undefined. `SOME_VAR: z.string()` and
-   * `SOME_VAR=''` will throw an error.
-   */
+  // An empty value counts as unset.
   emptyStringAsUndefined: true,
 });
