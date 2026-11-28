@@ -1,8 +1,9 @@
 // Socle bell. Source: edwinder237/socle, packages/bell. Don't edit a copy.
 //
 // When a snooze ends, in the browser's own time, for the menu's labels and the
-// Undo toast only. The app's server decides the real time (EisenQ's
-// snoozeUntil, in derive.ts, which this follows).
+// Undo toast only. The app's server decides the real time, by the same rule:
+// later today is 6 PM (or 3 hours, in the evening), tomorrow and next Monday
+// are at 9 AM.
 
 import type { SnoozeOption } from "./types";
 

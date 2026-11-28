@@ -3,31 +3,32 @@
 // Socle bell. Source: edwinder237/socle, packages/bell. Apps copy it with
 // scripts/vendor.ts and never edit their copy: changes go through Socle.
 //
-// Marc's bell from EisenQ (src/components/NotificationBell.tsx), moved into
-// Socle almost line for line (amended design record,
+// Marc's bell, moved into Socle almost line for line (amended design record,
 // docs/decisions/2026-11-27-eisenq-notifications-amended-design.md, point 1):
 // the "Needs you" and "FYI" groups, the rows, the ⋯ menu, swipe on a phone,
 // Undo, the popover and bottom sheet, the 60-second refresh and the footer.
 // One list and one unread count, from two feeds:
-// - the app's own reminders, through `reminders` (EisenQ's NotificationsApi);
+// - the app's own reminders, through `reminders`;
 // - notices sent through Socle, which the adapter fetches on load, when the
 //   panel opens and every 5 minutes, with no live connection, and only once
 //   the app's own route has answered with a session (controller.ts).
 // The provider's mark never appears: the bell draws every pixel itself.
+//
+// It names no app: its colours, icons, tones and words are plain defaults,
+// and each app passes its own through `appearance` and `labels` (#99).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import toast from "react-hot-toast";
-import {
-  AlertCircle, Bell, CalendarClock, CheckCircle2, Clock, EyeOff, MoreHorizontal, RotateCcw, Sparkles, Wrench, X,
-} from "lucide-react";
+import { Bell, CheckCircle2, Clock, EyeOff, MoreHorizontal, X } from "lucide-react";
 import { NOTICE_POLL_MS, REMINDER_POLL_MS, bellActions, createNoticeSource } from "./controller";
 import type { NoticeSource } from "./controller";
 import { badge, groups, mergeFeeds, unreadCount } from "./feed";
 import { noticeItem } from "./notices";
 import { snoozeUntil, whenLabel } from "./snooze";
-import { themeStyle, v } from "./theme";
-import type { BellAction, BellItem, BellLabels, BellTarget, SnoozeOption, SocleBellProps } from "./types";
+import { resolveLook, v } from "./theme";
+import type { BellLook } from "./theme";
+import type { BellAction, BellItem, BellLabels, BellPreviewProps, BellTarget, SnoozeOption, SocleBellProps } from "./types";
 
 export const DEFAULT_LABELS: BellLabels = {
   title: "Notifications",
@@ -40,14 +41,14 @@ export const DEFAULT_LABELS: BellLabels = {
   loading: "Loading…",
   unavailable: "Notifications aren't available right now.",
   caughtUp: "You're all caught up.",
-  caughtUpHint: "Due dates, upcoming maintenance and AI activity show up here.",
+  caughtUpHint: "New notifications show up here.",
   open: "Open",
   more: "More",
   notNow: "Not now",
   dismiss: "Dismiss",
   snooze: "Snooze",
   snoozeOptions: { later_today: "Later today", tomorrow: "Tomorrow", next_week: "Next week" },
-  markDone: "Mark task done",
+  markDone: "Mark done",
   stopReminding: "Stop reminding me",
   settings: "Settings ›",
   undo: "Undo",
@@ -61,24 +62,8 @@ export const DEFAULT_LABELS: BellLabels = {
   clearFailed: "Couldn't clear them",
 };
 
-const ICON: Record<string, ReactNode> = {
-  task_overdue: <AlertCircle size={15} />,
-  task_due_today: <CalendarClock size={15} />,
-  maintenance_upcoming: <Wrench size={15} />,
-  maintenance_overdue: <Wrench size={15} />,
-  routine_missed: <RotateCcw size={15} />,
-  ai_activity: <Sparkles size={15} />,
-  notice: <Bell size={15} />,
-};
-
-const TONE: Record<NonNullable<BellItem["tone"]>, string> = {
-  "do-first": v("doFirst"),
-  schedule: v("schedule"),
-  delegate: v("delegate"),
-  eliminate: v("eliminate"),
-  accent: v("accent"),
-  muted: v("muted3"),
-};
+// A row's icon when the app gives none for its kind, notices included.
+const DEFAULT_ICON: ReactNode = <Bell size={15} />;
 
 const SNOOZE: SnoozeOption[] = ["later_today", "tomorrow", "next_week"];
 
@@ -100,10 +85,10 @@ function Sentence({ n }: { n: BellItem }) {
 }
 
 export function SocleBell(props: SocleBellProps) {
-  const { sessionUrl, reminders, refreshKey, onOpen, onMarkDone, onOpenSettings, footer, onOpenChange, appearance } = props;
+  const { sessionUrl, reminders, refreshKey, onOpen, onMarkDone, markDoneTypes, onOpenSettings, footer, onOpenChange, appearance } = props;
   const labels = useMemo(() => ({ ...DEFAULT_LABELS, ...props.labels }), [props.labels]);
   const pollMs = props.pollMs ?? REMINDER_POLL_MS;
-  const theme = useMemo(() => themeStyle(appearance), [appearance]);
+  const look = useMemo(() => resolveLook(appearance), [appearance]);
   const notices = useMemo<NoticeSource>(() => createNoticeSource({ sessionUrl: sessionUrl ?? null }), [sessionUrl]);
   const actions = useMemo(() => bellActions(reminders, notices), [reminders, notices]);
 
@@ -193,7 +178,7 @@ export function SocleBell(props: SocleBellProps) {
       return;
     }
     toast((t) => (
-      <span data-notif-keep className="flex items-center gap-4 text-[13.5px]" style={theme}>
+      <span data-notif-keep className="flex items-center gap-4 text-[13.5px]" style={look.style}>
         <span>{message} · <b>{n.subject}</b></span>
         <button
           className="font-semibold"
@@ -247,7 +232,7 @@ export function SocleBell(props: SocleBellProps) {
   };
 
   const markDoneFor = (n: BellItem): (() => void) | undefined => {
-    if (n.target.type !== "task" || !onMarkDone) return undefined;
+    if (!onMarkDone || !offersMarkDone(n.target, markDoneTypes)) return undefined;
     const target: BellTarget = n.target;
     return () => { setReminderItems(without(n)); onMarkDone(target); };
   };
@@ -255,7 +240,7 @@ export function SocleBell(props: SocleBellProps) {
   return (
     <BellView
       rootRef={rootRef}
-      theme={theme}
+      look={look}
       labels={labels}
       open={open}
       isPhone={isPhone}
@@ -273,7 +258,7 @@ export function SocleBell(props: SocleBellProps) {
           n={n}
           swipe={isPhone}
           labels={labels}
-          theme={theme}
+          look={look}
           onOpen={() => openItem(n)}
           onDismiss={() => void dismiss(n)}
           onSnooze={(o) => void snooze(n, o)}
@@ -285,15 +270,51 @@ export function SocleBell(props: SocleBellProps) {
   );
 }
 
+// Whether an item's menu offers "Mark done": it has a target, of one of the
+// app's types if the app named some.
+export function offersMarkDone(target: BellTarget, types: readonly string[] | undefined): boolean {
+  if (target.type === "none") return false;
+  return types === undefined || types.includes(target.type);
+}
+
+// The bell drawn from given rows, exactly as SocleBell draws them in that
+// state, with nothing fetched and every action a no-op: for an app's own
+// tests of its look (rendered on the server), and for previews.
+export function BellPreview(props: BellPreviewProps) {
+  const labels = { ...DEFAULT_LABELS, ...props.labels };
+  const look = resolveLook(props.appearance);
+  const phone = props.phone ?? false;
+  const none = () => {};
+  return (
+    <BellView
+      look={look}
+      labels={labels}
+      open={props.open ?? true}
+      isPhone={phone}
+      items={props.items}
+      error={props.unavailable ? "unavailable" : null}
+      footer={props.footer}
+      onToggle={none}
+      onClose={none}
+      onOpenSettings={props.settings ? none : undefined}
+      onMarkAllRead={none}
+      onClearFyi={none}
+      row={(n) => (
+        <NotificationRow key={n.id} n={n} swipe={phone} labels={labels} look={look} onOpen={none} onDismiss={none} onSnooze={none} onMute={none} />
+      )}
+    />
+  );
+}
+
 // The button and the panel, drawn from the state above. Exported for the
 // tests, which render it on the server.
 export function BellView(p: {
   rootRef?: React.RefObject<HTMLDivElement | null>;
-  theme: CSSProperties;
+  look: BellLook;
   labels: BellLabels;
   open: boolean;
   isPhone: boolean;
-  items: BellItem[] | null;
+  items: readonly BellItem[] | null;
   error: string | null;
   footer?: ReactNode;
   onToggle: () => void;
@@ -382,9 +403,9 @@ export function BellView(p: {
 
   const count = badge(unread);
   return (
-    <div ref={p.rootRef} className="relative" style={p.theme}>
+    <div ref={p.rootRef} className="relative" style={p.look.style}>
       <button
-        className="navbtn relative"
+        className={p.look.buttonClassName ? `${p.look.buttonClassName} relative` : "relative"}
         onClick={p.onToggle}
         title={labels.bellButton}
         aria-label={unread ? labels.bellButtonUnread(unread) : labels.bellButton}
@@ -417,11 +438,11 @@ export function BellView(p: {
 
 const ACTION_W = 84;
 
-export function NotificationRow({ n, swipe, labels, theme, onOpen, onDismiss, onSnooze, onMute, onMarkDone }: {
+export function NotificationRow({ n, swipe, labels, look, onOpen, onDismiss, onSnooze, onMute, onMarkDone }: {
   n: BellItem;
   swipe: boolean;
   labels: BellLabels;
-  theme: CSSProperties;
+  look: BellLook;
   onOpen: () => void;
   onDismiss: () => void;
   onSnooze: (o: SnoozeOption) => void;
@@ -480,8 +501,8 @@ export function NotificationRow({ n, swipe, labels, theme, onOpen, onDismiss, on
       onPointerUp={onPointerUp}
       onPointerCancel={() => { drag.current = null; setDx(0); }}
     >
-      <span className="shrink-0 mt-0.5 grid place-items-center rounded-full" style={{ width: 28, height: 28, background: v("chip"), color: TONE[n.tone ?? "muted"] }}>
-        {ICON[n.kind] ?? ICON.notice}
+      <span className="shrink-0 mt-0.5 grid place-items-center rounded-full" style={{ width: 28, height: 28, background: v("chip"), color: look.tone(n.tone) }}>
+        {look.icons[n.kind] ?? DEFAULT_ICON}
       </span>
       <div className="flex-1 min-w-0">
         <div className="text-[13.5px] leading-snug break-words" style={{ color: n.readAt ? v("ink3") : v("ink") }}><Sentence n={n} /></div>
@@ -503,7 +524,7 @@ export function NotificationRow({ n, swipe, labels, theme, onOpen, onDismiss, on
                 <DropdownMenu.Trigger asChild>
                   {iconBtn(labels.more, <MoreHorizontal size={15} />)}
                 </DropdownMenu.Trigger>
-                <RowMenu labels={labels} theme={theme} onSnooze={onSnooze} onMute={onMute} onMarkDone={onMarkDone} />
+                <RowMenu labels={labels} style={look.style} onSnooze={onSnooze} onMute={onMute} onMarkDone={onMarkDone} />
               </DropdownMenu.Root>
             )}
             {iconBtn(needs ? labels.notNow : labels.dismiss, <X size={15} />, onDismiss)}
@@ -519,7 +540,7 @@ export function NotificationRow({ n, swipe, labels, theme, onOpen, onDismiss, on
   const action = (label: string, icon: ReactNode, bg: string, onClick: () => void) => (
     <button type="button" onClick={() => { setDx(0); onClick(); }}
       className="flex flex-col items-center justify-center gap-1 text-[11.5px] font-medium"
-      style={{ width: ACTION_W, background: bg, color: "#fff" }}>
+      style={{ width: ACTION_W, background: bg, color: look.swipe.text }}>
       {icon}{label}
     </button>
   );
@@ -530,21 +551,21 @@ export function NotificationRow({ n, swipe, labels, theme, onOpen, onDismiss, on
         {needs && (
           <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenu.Trigger asChild>
-              <button type="button" className="flex flex-col items-center justify-center gap-1 text-[11.5px] font-medium" style={{ width: ACTION_W, background: "#6b5a3a", color: "#fff" }}>
+              <button type="button" className="flex flex-col items-center justify-center gap-1 text-[11.5px] font-medium" style={{ width: ACTION_W, background: look.swipe.snooze, color: look.swipe.text }}>
                 <Clock size={16} />{labels.snooze}
               </button>
             </DropdownMenu.Trigger>
-            <RowMenu labels={labels} theme={theme} onSnooze={(o) => { setDx(0); onSnooze(o); }} onMute={() => { setDx(0); onMute(); }} onMarkDone={onMarkDone && (() => { setDx(0); onMarkDone(); })} />
+            <RowMenu labels={labels} style={look.style} onSnooze={(o) => { setDx(0); onSnooze(o); }} onMute={() => { setDx(0); onMute(); }} onMarkDone={onMarkDone && (() => { setDx(0); onMarkDone(); })} />
           </DropdownMenu.Root>
         )}
-        {action(needs ? labels.notNow : labels.dismiss, <X size={16} />, needs ? "#4a4336" : "#7a2e2e", onDismiss)}
+        {action(needs ? labels.notNow : labels.dismiss, <X size={16} />, needs ? look.swipe.notNow : look.swipe.dismiss, onDismiss)}
       </div>
       {body}
     </div>
   );
 }
 
-function RowMenu({ labels, theme, onSnooze, onMute, onMarkDone }: { labels: BellLabels; theme: CSSProperties; onSnooze: (o: SnoozeOption) => void; onMute: () => void; onMarkDone?: () => void }) {
+function RowMenu({ labels, style, onSnooze, onMute, onMarkDone }: { labels: BellLabels; style: CSSProperties; onSnooze: (o: SnoozeOption) => void; onMute: () => void; onMarkDone?: () => void }) {
   const item = "flex items-center gap-2 outline-none cursor-pointer data-[highlighted]:bg-[var(--sb-hover)]";
   const now = new Date();
   return (
@@ -554,7 +575,7 @@ function RowMenu({ labels, theme, onSnooze, onMute, onMarkDone }: { labels: Bell
         align="end"
         sideOffset={6}
         className="z-[80] rounded-[12px] overflow-hidden text-[13px]"
-        style={{ ...theme, width: 220, background: v("drawer"), border: `1px solid ${v("drawerBorder")}`, boxShadow: "0 16px 40px rgba(0,0,0,.4)", color: v("ink2") }}
+        style={{ ...style, width: 220, background: v("drawer"), border: `1px solid ${v("drawerBorder")}`, boxShadow: "0 16px 40px rgba(0,0,0,.4)", color: v("ink2") }}
       >
         <DropdownMenu.Label className="text-[10.5px] tracking-[0.14em] uppercase" style={{ padding: "10px 14px 4px", color: v("muted") }}>{labels.snooze}</DropdownMenu.Label>
         {SNOOZE.map((option) => (
