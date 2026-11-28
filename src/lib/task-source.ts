@@ -29,10 +29,24 @@ export interface SourceLabel {
   url?: string;  // link back to the email or page, captures only
 }
 
+/**
+ * `raw` as an http(s) address, or undefined. Anything else (javascript:,
+ * data:, a typo) must never become a link.
+ */
+export function httpUrl(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function describeSource(source: TaskSourceLike | undefined): SourceLabel {
   if (!source) return { kind: "app", label: "Added in EisenQ" };
   if (source.kind === "agent") return { kind: "ai", label: friendlyAppName(source.title) ?? "an AI app" };
-  const url = source.url && /^https?:\/\//i.test(source.url) ? source.url : undefined;
+  const url = httpUrl(source.url);
   if (source.kind === "gmail") return { kind: "extension", label: "Chrome extension · Gmail", url };
   return { kind: "extension", label: "Chrome extension", url };
 }

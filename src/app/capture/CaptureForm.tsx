@@ -9,6 +9,7 @@ import { Check, ExternalLink, Loader2 } from "lucide-react";
 // compile time, so nothing from the server schema reaches the client bundle.
 import type { TaskQuadrant } from "~/server/db/schema";
 import { useEditorialTheme } from "~/hooks/useEditorialTheme";
+import { httpUrl } from "~/lib/task-source";
 
 // Same names, subtitles, numbering and colour tokens as the dashboard's matrix,
 // so filing a task here looks like dropping it into that quadrant.
@@ -91,7 +92,8 @@ export default function CaptureForm() {
   useEditorialTheme();
   const params = useSearchParams();
 
-  const sourceUrl = params.get("url") ?? "";
+  // Linked and written into the notes, so only an http(s) address.
+  const sourceUrl = httpUrl(params.get("url")) ?? "";
   const initialTitle = (params.get("title") ?? "").slice(0, TITLE_MAX);
   const initialText = params.get("text") ?? "";
 
