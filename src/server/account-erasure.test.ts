@@ -432,6 +432,36 @@ describe("Socle's part, retried by the daily job", () => {
     expect(socle.to("/recipients/delete").map((c) => c.body.recipientId)).toEqual([OTHER]);
   });
 
+  it("queues Socle's delete from the sweep too: if saving it fails just after the tombstone and Clerk never gets through, the cron queues and sends it", async () => {
+    const spy = vi.spyOn(notificationDeletionsCollection, "updateOne").mockRejectedValue(
+      Object.assign(new Error("connection reset"), { name: "MongoNetworkError" }),
+    );
+    // Clerk's event, and each of its retries: the tombstone is written, and
+    // saving Socle's delete fails.
+    for (let attempt = 0; attempt < 3; attempt++) expect((await post(signed(deleted(OTHER)))).status).toBe(500);
+    expect(await isErased(OTHER)).toBe(true);
+    expect(await notificationDeletionsCollection.countDocuments({})).toBe(0);
+    expect(socle.calls).toEqual([]);
+    spy.mockRestore();
+
+    // The next cron run, with Socle down: the sweep erases what's left, and
+    // Socle's delete is queued.
+    socle.answerNext("/recipients/delete", { status: 503 });
+    const first = await runDigests({ socle: socle.socle, now: NOW, sleep: async () => undefined });
+    expect(first.deletions).toEqual({ done: 0, pending: 1 });
+    expect(await holding(OTHER)).toEqual({ ...none, notificationDeletions: 1 });
+
+    // The run after sends it.
+    const second = await runDigests({
+      socle: socle.socle,
+      now: new Date("2026-11-27T12:20:00Z"),
+      sleep: async () => undefined,
+    });
+    expect(second.deletions).toEqual({ done: 1, pending: 0 });
+    expect(await holding(OTHER)).toEqual(none);
+    expect(socle.to("/recipients/delete").map((c) => c.body.recipientId)).toEqual([OTHER, OTHER]);
+  });
+
   it("stops retrying at the first one Socle doesn't confirm, so a run's time goes to the summaries", async () => {
     socle.answerNext("/recipients/delete", { status: 503 }, { status: 503 });
     await post(signed(deleted(OTHER)));

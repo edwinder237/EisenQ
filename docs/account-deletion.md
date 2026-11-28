@@ -36,8 +36,8 @@ collection.
    leaves `notificationDeletions`. Until then it waits there, and each cron run retries it.
 5. It answers 200. It answers 500 only when EisenQ's own database failed, so Clerk sends the
    event again. If Clerk's retries never get through, the next cron run's sweep erases what's
-   left (the tombstone is already there), and its retries send Socle's delete (the ID is
-   already on the list).
+   left (the tombstone is already there). Before it does, it puts the ID on Socle's list too, in
+   case saving it there failed just after the tombstone, and its retries send Socle's delete.
 
 Running it again is always safe: a repeated event, an unknown ID, or a retry after a partial
 failure all end in the same state. No email is sent, because keeping the address to confirm
@@ -75,7 +75,9 @@ Every path that can create a document for a person refuses a tombstoned ID:
 - **The daily summary** checks just before each send, including a send with the day's kept
   counts. If a send reached Socle after the deletion, it puts the ID back on Socle's list.
 - **Each cron run** first reads every account ID in the database once, and erases anything
-  held under a tombstoned one. The log gets a count only (`account_erasure_swept`).
+  held under a tombstoned one. It puts that ID on Socle's deletions list first (an entry
+  already waiting stays as it is), so Socle's delete is sent again. The log gets a count only
+  (`account_erasure_swept`).
 
 ## The missed-event backstop
 

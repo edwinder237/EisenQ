@@ -20,8 +20,8 @@ import type { CallOptions, SocleClient } from "~/server/socle";
 // (notificationDeletions), every collection's documents for the ID are
 // deleted, and Socle is called. A failure of EisenQ's own database throws, so
 // the webhook answers 500 and Clerk sends the event again; should Clerk never
-// get through, the cron's sweep erases what's left, and its retries send
-// Socle's delete.
+// get through, the cron's sweep queues Socle's delete (again, if it was
+// queued already) and erases what's left, and its retries send Socle's delete.
 // Every step can run again: a repeated event, an unknown ID or a run after a
 // partial failure end in the same state.
 //
@@ -177,7 +177,10 @@ const DAY_MS = 86_400_000;
  * - tombstones older than TOMBSTONE_DAYS are deleted;
  * - every account ID still in the database is read once, and anything held
  *   under a tombstoned one (a write that was under way when the account
- *   went) is erased again, with a count in the log if there was any.
+ *   went, or an erasure that failed part-way) is erased again, with a count
+ *   in the log if there was any. Socle's delete is queued for it first
+ *   (queueDeletion leaves one already waiting as it is), so it's owed even if
+ *   eraseAccount failed to queue it; the daily job sends it.
  * Answers the accounts that remain, for the backstop, and the counts.
  */
 export async function sweepErased(now = new Date()): Promise<{ live: string[]; swept: number; expired: number }> {
@@ -198,7 +201,12 @@ export async function sweepErased(now = new Date()): Promise<{ live: string[]; s
           .toArray();
   let swept = 0;
   for (const { _id } of tombstoned) {
-    swept += await eraseDocuments(byTombstone.get(_id)!);
+    const userId = byTombstone.get(_id)!;
+    // Socle's delete first, as eraseAccount queues it: should saving it there
+    // have failed after the tombstone, and Clerk never got through, it's
+    // queued here, and the documents go only once it is.
+    await queueDeletion(userId, now);
+    swept += await eraseDocuments(userId);
     byTombstone.delete(_id);
   }
   if (swept > 0) logNotifications("warn", "account_erasure_swept", { count: swept });

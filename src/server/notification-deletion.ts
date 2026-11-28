@@ -18,9 +18,10 @@ export const MAX_DELETIONS_PER_RUN = 20;
 
 /**
  * Puts the person on the deletions list as their tombstone is written, before
- * EisenQ's own part runs. If that part fails and Clerk's retries never get
- * through, the cron's sweep erases what's left, and the daily job still sends
- * Socle's delete. A first entry has no attempt yet; deleteAtSocle, tried
+ * EisenQ's own part runs. If that part (or this) fails and Clerk's retries
+ * never get through, the cron's sweep calls this too before it erases what's
+ * left, and the daily job still sends Socle's delete. A first entry has no
+ * attempt yet; one already waiting is left as it is. deleteAtSocle, tried
  * straight after, takes it off once Socle confirms.
  */
 export async function queueDeletion(userId: string, now: Date) {
