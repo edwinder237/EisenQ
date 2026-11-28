@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
-import { ON_ERASE, isErased, tombstoneId } from "~/server/account-erasure";
+import { ON_ERASE, eraseAccount, eraseDocuments, isErased, tombstoneId } from "~/server/account-erasure";
 import { collections, type CollectionName } from "~/server/db/schema";
 import { runDigests } from "~/server/notification-digest";
 import {
@@ -343,6 +343,23 @@ describe("POST /api/webhooks/clerk, user.deleted: all of the account's EisenQ da
     expect(socle.events().map((e) => e.recipient.id)).toEqual([OWNER]);
     expect(await holding(OTHER)).toEqual(none);
     expect(logs.join("\n")).not.toContain(OTHER);
+  });
+});
+
+describe("eraseDocuments and eraseAccount: one account's ID, and nothing else", () => {
+  it("throw for undefined, the empty string or an object, and erase nothing", async () => {
+    // A task with no userId, from before accounts: { userId: undefined } would match it.
+    await tasksCollection.insertOne({ title: "Nobody's", createdAt: NOW, updatedAt: NOW });
+    const before = everything();
+    const bad: unknown[] = [undefined, null, "", { $ne: null }, { $exists: true }, {}, [OTHER], 42, "user 2", "u".repeat(65)];
+    for (const id of bad) {
+      await expect(eraseDocuments(id as string), JSON.stringify(id) ?? "undefined").rejects.toThrow(TypeError);
+      await expect(eraseAccount(id as string, socle.socle, NOW), JSON.stringify(id) ?? "undefined").rejects.toThrow(TypeError);
+    }
+    // No document went, no tombstone was written, and Socle wasn't called.
+    expect(everything()).toBe(before);
+    expect(await accountDeletionsCollection.countDocuments({})).toBe(0);
+    expect(socle.calls).toEqual([]);
   });
 });
 

@@ -5,7 +5,7 @@ import { env } from "~/env";
 import { tombstoneDays } from "~/lib/data-retention";
 import { accountDeletionsCollection, collectionsByName } from "~/server/db";
 import type { CollectionName } from "~/server/db/schema";
-import { logNotifications } from "~/server/notification-access";
+import { RECIPIENT_ID, logNotifications } from "~/server/notification-access";
 import { deleteAtSocle } from "~/server/notification-deletion";
 import type { CallOptions, SocleClient } from "~/server/socle";
 
@@ -130,8 +130,18 @@ async function writeTombstone(userId: string, now: Date) {
   );
 }
 
+/**
+ * Throws unless it's one account's ID, in Clerk's form (RECIPIENT_ID). In a
+ * filter, undefined matches every document without a userId, and an object
+ * is a query ({ $ne: null } matches everyone's).
+ */
+function assertUserId(userId: unknown): asserts userId is string {
+  if (typeof userId !== "string" || !RECIPIENT_ID.test(userId)) throw new TypeError("Not a user ID");
+}
+
 /** Deletes every document that holds the ID, in every collection ON_ERASE erases. Returns how many. */
 export async function eraseDocuments(userId: string): Promise<number> {
+  assertUserId(userId);
   let erased = 0;
   for (const collection of ERASED) erased += (await collection.deleteMany({ userId })).deletedCount;
   return erased;
@@ -149,6 +159,7 @@ export async function eraseAccount(
   now = new Date(),
   call: CallOptions & { noClientReason?: string } = {},
 ): Promise<"erased" | "pending"> {
+  assertUserId(userId);
   await writeTombstone(userId, now);
   await eraseDocuments(userId);
   return (await deleteAtSocle(userId, socle, now, call)) === "deleted" ? "erased" : "pending";
