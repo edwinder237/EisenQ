@@ -9,8 +9,30 @@ import { taskQuadrantSchema } from "~/server/task-service";
 // Settings for AI connectors (MCP): what an outside AI app may do, how it
 // should do it, which apps have connected, and what they did.
 
-export const MCP_RESOURCE_URL = "https://www.eisenq.app/api/mcp";
-export const MCP_METADATA_URL = "https://www.eisenq.app/.well-known/oauth-protected-resource/api/mcp";
+const DEFAULT_MCP_ORIGIN = "https://www.eisenq.app";
+
+/**
+ * The site address AI connectors use: MCP_ORIGIN, else https://www.eisenq.app.
+ * Tokens are audience-bound to the connector address built from it.
+ */
+export function mcpOrigin(): string {
+  try {
+    const url = new URL(env.MCP_ORIGIN?.trim() ?? DEFAULT_MCP_ORIGIN);
+    return url.protocol === "https:" ? url.origin : DEFAULT_MCP_ORIGIN;
+  } catch {
+    return DEFAULT_MCP_ORIGIN;
+  }
+}
+
+/** The connector address people paste into an AI app. */
+export function mcpResourceUrl(): string {
+  return `${mcpOrigin()}/api/mcp`;
+}
+
+/** RFC 9728 metadata for it, named in every 401. */
+export function mcpMetadataUrl(): string {
+  return `${mcpOrigin()}/.well-known/oauth-protected-resource/api/mcp`;
+}
 
 /**
  * RFC 9728 protected-resource metadata for /api/mcp. Names a scope only when
@@ -18,7 +40,7 @@ export const MCP_METADATA_URL = "https://www.eisenq.app/.well-known/oauth-protec
  */
 export function protectedResourceMetadata(req: Request): Response {
   const scope = env.MCP_REQUIRED_SCOPE?.trim();
-  return protectedResourceHandlerClerk({ resource: MCP_RESOURCE_URL, ...(scope ? { scopes_supported: [scope] } : {}) })(req);
+  return protectedResourceHandlerClerk({ resource: mcpResourceUrl(), ...(scope ? { scopes_supported: [scope] } : {}) })(req);
 }
 
 export const ACTIVITY_CAP = 50;

@@ -1,7 +1,7 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { CLIENT_INFO_META_KEY, createMcpHandler } from "@modelcontextprotocol/server";
 import { buildMcpServer, type McpCallContext } from "~/server/mcp-server";
-import { MCP_METADATA_URL, loadMcpSettings, touchClient } from "~/server/mcp-settings";
+import { loadMcpSettings, mcpMetadataUrl, touchClient } from "~/server/mcp-settings";
 import { friendlyAppName } from "~/lib/task-source";
 
 // Everything /api/mcp does once the bearer token is verified: the master
@@ -20,7 +20,7 @@ export function unauthorized() {
     status: 401,
     headers: {
       "Content-Type": "application/json",
-      "WWW-Authenticate": `Bearer resource_metadata="${MCP_METADATA_URL}"`,
+      "WWW-Authenticate": `Bearer resource_metadata="${mcpMetadataUrl()}"`,
     },
   });
 }
@@ -93,6 +93,6 @@ export async function handleVerifiedMcpRequest(req: Request, authInfo: AuthInfo,
     autoArchive: autoArchiveCompleted,
   };
   return mcp.fetch(req, {
-    authInfo: { ...authInfo, resourceMetadataUrl: MCP_METADATA_URL, extra: { ...authInfo.extra, eisenq: call } },
+    authInfo: { ...authInfo, resourceMetadataUrl: mcpMetadataUrl(), extra: { ...authInfo.extra, eisenq: call } },
   });
 }

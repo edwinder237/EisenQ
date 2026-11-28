@@ -8,6 +8,7 @@ import { OWNER } from "~/test/helpers";
 // recognise, with its audience, OAuth client and scopes.
 
 const testEnv = vi.hoisted(() => ({
+  MCP_ORIGIN: undefined as string | undefined,
   MCP_NO_AUDIENCE_CLIENT_IDS: undefined as string | undefined,
   MCP_REQUIRED_SCOPE: undefined as string | undefined,
 }));
@@ -33,6 +34,7 @@ const TOKENS: Record<string, FakeToken> = {
   oat_noaud_listed: { clientId: "client_listed", scopes: ["profile", "email"], userId: OWNER },
   oat_noaud_stranger: { clientId: "client_stranger", scopes: ["profile"], userId: OWNER },
   oat_scoped: { aud: [EISENQ], clientId: "client_bound", scopes: ["profile", "eisenq:tasks"], userId: OWNER },
+  oat_other_host: { aud: ["https://eisenq.example.org/api/mcp"], clientId: "client_bound", scopes: ["profile"], userId: OWNER },
 };
 
 const bearerOf = (req: Request) => /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
@@ -82,7 +84,7 @@ async function call(token: string | null) {
 }
 
 beforeEach(() => {
-  Object.assign(testEnv, { MCP_NO_AUDIENCE_CLIENT_IDS: undefined, MCP_REQUIRED_SCOPE: undefined });
+  Object.assign(testEnv, { MCP_ORIGIN: undefined, MCP_NO_AUDIENCE_CLIENT_IDS: undefined, MCP_REQUIRED_SCOPE: undefined });
   clerk = fakeClerk();
   vi.mocked(clerkClient).mockResolvedValue(clerk as never);
   vi.mocked(handleVerifiedMcpRequest).mockClear();
@@ -167,6 +169,25 @@ describe("POST /api/mcp: the token check", () => {
   });
 });
 
+describe("MCP_ORIGIN: the address AI connectors use", () => {
+  it("is https://www.eisenq.app unless set", async () => {
+    const res = await call(null);
+    expect(res.headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="https://www.eisenq.app/.well-known/oauth-protected-resource/api/mcp"',
+    );
+    expect((await call("oat_other_host")).status).toBe(401);
+  });
+
+  it("moves the accepted audience and the metadata address with it", async () => {
+    testEnv.MCP_ORIGIN = "https://eisenq.example.org/";
+    expect((await call("oat_other_host")).status).toBe(200);
+    expect((await call("oat_bound")).status).toBe(401);
+    expect((await call(null)).headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="https://eisenq.example.org/.well-known/oauth-protected-resource/api/mcp"',
+    );
+  });
+});
+
 describe("GET /.well-known/oauth-protected-resource/api/mcp", () => {
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", `pk_test_${Buffer.from("clerk.example.test$").toString("base64")}`);
@@ -178,6 +199,11 @@ describe("GET /.well-known/oauth-protected-resource/api/mcp", () => {
     const res = GET(new Request("https://www.eisenq.app/.well-known/oauth-protected-resource/api/mcp"));
     return (await res.json()) as { resource: string; scopes_supported?: string[] };
   }
+
+  it("names the address from MCP_ORIGIN", async () => {
+    testEnv.MCP_ORIGIN = "https://eisenq.example.org";
+    expect((await metadata()).resource).toBe("https://eisenq.example.org/api/mcp");
+  });
 
   it("names EisenQ's connector address, and a scope only when one is required", async () => {
     expect(await metadata()).toMatchObject({ resource: EISENQ });

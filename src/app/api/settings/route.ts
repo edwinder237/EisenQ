@@ -4,7 +4,7 @@ import { z } from "zod";
 import { userSettingsCollection } from "~/server/db";
 import { encrypt, decrypt } from "~/server/crypto";
 import { NOT_CONFIGURED, icalFeedStatus, secretStatus, type SecretStatus } from "~/lib/secret-status";
-import { mcpSettingsUpdateSchema, mcpUpdateToSet, normalizeMcpSettings } from "~/server/mcp-settings";
+import { mcpResourceUrl, mcpSettingsUpdateSchema, mcpUpdateToSet, normalizeMcpSettings } from "~/server/mcp-settings";
 
 const MAX_FEEDS = 10;
 
@@ -69,6 +69,8 @@ export async function GET() {
         financeUserId: plain(doc?.financeUserIdEnc),
         myndlistApiUrl: plain(doc?.myndlistApiUrlEnc),
         autoArchiveCompleted: doc?.autoArchiveCompleted ?? false,
+        // The AI connectors tab shows the address to paste into an AI app.
+        mcpConnectorUrl: mcpResourceUrl(),
         // The daily counter is internal; everything else feeds the AI connectors tab.
         mcp: (({ writes: _writes, ...rest }) => rest)(normalizeMcpSettings(doc?.mcp)),
       },

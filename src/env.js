@@ -34,6 +34,9 @@ export const env = createEnv({
     // reported (src/security-headers.js). Read at build time: redeploy after
     // changing it.
     CSP_ENFORCE: z.enum(["true", "false"]).optional(),
+    // The site address AI connectors use, without a path. Optional: unset
+    // means https://www.eisenq.app (src/server/mcp-settings.ts).
+    MCP_ORIGIN: z.string().url().startsWith("https://").optional(),
     MCP_NO_AUDIENCE_CLIENT_IDS: z.string().optional(),
     MCP_REQUIRED_SCOPE: z
       .string()
@@ -65,6 +68,7 @@ export const env = createEnv({
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
     CSP_ENFORCE: process.env.CSP_ENFORCE,
+    MCP_ORIGIN: process.env.MCP_ORIGIN,
     MCP_NO_AUDIENCE_CLIENT_IDS: process.env.MCP_NO_AUDIENCE_CLIENT_IDS,
     MCP_REQUIRED_SCOPE: process.env.MCP_REQUIRED_SCOPE,
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,

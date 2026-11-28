@@ -82,6 +82,8 @@ describe("GET /api/settings", () => {
       { configured: true, last4: "2222" },
       { configured: true, last4: "3333" },
     ]);
+    // The address to paste into an AI app, from MCP_ORIGIN (unset here).
+    expect(body.mcpConnectorUrl).toBe("https://www.eisenq.app/api/mcp");
     // Addresses that aren't keys are still shown, so they can be edited.
     expect(body.financeApiUrl).toBe("https://api.cashfold.example/v1/day/{date}");
     expect(body.myndlistApiUrl).toBe("https://myndlist.example.com");

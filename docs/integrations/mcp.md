@@ -131,8 +131,10 @@ off; Schedule; archive; label on; completed hidden; 50 a day; `UTC` until saved 
 2. **Clerk.** Enable OAuth applications for the production instance and allow clients to register
    themselves (dynamic client registration / client ID metadata documents). Clerk's dashboard
    labels change; check Clerk's current MCP documentation.
-3. The resource URL is fixed in `MCP_RESOURCE_URL` (`src/server/mcp-settings.ts`). Change it there
-   if the canonical host changes; tokens are audience-bound to it.
+3. The resource URL is `<MCP_ORIGIN>/api/mcp` (`mcpResourceUrl()` in `src/server/mcp-settings.ts`),
+   with `MCP_ORIGIN` defaulting to `https://www.eisenq.app`. Set the variable only if the canonical
+   host changes: tokens are audience-bound to it, so connectors then need to reconnect. The
+   AI connectors tab shows the same address, from `GET /api/settings`.
 
 ## Testing locally
 

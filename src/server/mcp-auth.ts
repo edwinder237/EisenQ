@@ -1,7 +1,7 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { verifyClerkToken } from "@clerk/mcp-tools/next";
 import { env } from "~/env";
-import { MCP_METADATA_URL, MCP_RESOURCE_URL } from "~/server/mcp-settings";
+import { mcpMetadataUrl, mcpResourceUrl } from "~/server/mcp-settings";
 
 // Who may use /api/mcp: a Clerk OAuth access token issued for EisenQ.
 //
@@ -21,7 +21,7 @@ import { MCP_METADATA_URL, MCP_RESOURCE_URL } from "~/server/mcp-settings";
 
 // The connector URL as people may type it. Clerk copies whatever the app sent
 // as `resource` into the token's audience, so match the common spellings.
-export function acceptedAudiences(resourceUrl: string = MCP_RESOURCE_URL): string[] {
+export function acceptedAudiences(resourceUrl: string = mcpResourceUrl()): string[] {
   const bare = resourceUrl.replace("://www.", "://");
   return [...new Set([resourceUrl, `${resourceUrl}/`, bare, `${bare}/`])];
 }
@@ -155,7 +155,7 @@ export function insufficientScope(scope: string) {
     status: 403,
     headers: {
       "Content-Type": "application/json",
-      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${MCP_METADATA_URL}"`,
+      "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${mcpMetadataUrl()}"`,
     },
   });
 }
