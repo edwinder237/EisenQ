@@ -1,6 +1,4 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
@@ -16,6 +14,7 @@ import {
 } from "~/test/fake-db";
 import { fakeSocle, type FakeSocle } from "~/test/fake-socle";
 import { OTHER, OWNER, fakeClerk, json } from "~/test/helpers";
+import { appSources, openedCollections } from "~/test/source-scan";
 
 // Deleting an EisenQ account erases all of its EisenQ data (legal's rule,
 // edwinder237/socle, docs/privacy/eisenq-account-deletion.md). Clerk's signed
@@ -240,12 +239,27 @@ describe("POST /api/webhooks/clerk, user.deleted: all of the account's EisenQ da
     ]);
 
     // ~/server/db opens every collection by its name in `collections`, and
-    // nothing else opens one, so no collection is outside that list.
-    const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-    const index = read("./db/index.ts");
-    const opened = [...index.matchAll(/\.collection<\w+>\(([^)]*)\)/g)].map((m) => m[1]);
-    expect(opened.sort()).toEqual(NAMES.map((n) => `collections.${n}`).sort());
-    expect(index.match(/\.collection\b/g)).toHaveLength(NAMES.length);
+    // no other file anywhere in src/ opens one, so no collection is outside
+    // that list.
+    const opened = openedCollections(appSources());
+    expect(opened.filter(({ at }) => !at.startsWith("server/db/index.ts:"))).toEqual([]);
+    expect(opened.map(({ name }) => name).sort()).toEqual(NAMES.map((n) => `collections.${n}`).sort());
+  });
+
+  it("finds a collection opened in any file of src/, not only in ~/server/db", () => {
+    expect(
+      openedCollections([
+        { file: "server/db/index.ts", text: "export const t = db.collection<Task>(collections.tasks);" },
+        {
+          file: "server/audit.ts",
+          text: 'const audit = client.db().collection("audit");\nawait db.createCollection<{ userId: string }>("trail");',
+        },
+      ]),
+    ).toEqual([
+      { at: "server/db/index.ts:1", name: "collections.tasks" },
+      { at: "server/audit.ts:1", name: '"audit"' },
+      { at: "server/audit.ts:2", name: '"trail"' },
+    ]);
   });
 
   it("is safe to repeat: the same event again, or an unknown ID, ends in the same state with no error", async () => {

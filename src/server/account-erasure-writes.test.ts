@@ -24,6 +24,7 @@ import {
 } from "~/test/fake-db";
 import { fakeSocle, type FakeSocle } from "~/test/fake-socle";
 import { OTHER, OWNER, fakeClerk, jsonRequest, seedSettings } from "~/test/helpers";
+import { appSources, countCreatingWrites, unguardedWrites } from "~/test/source-scan";
 
 // Nothing comes back once an account is erased (legal's rule, edwinder237/socle,
 // docs/privacy/eisenq-account-deletion.md, point 5.3): every path that can
@@ -57,6 +58,10 @@ const NOW = new Date("2026-11-27T12:05:00Z");
 const NAMES = Object.keys(collections) as CollectionName[];
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TOKEN = "eqc_" + "t".repeat(43);
+// Writes not checked for the tombstone, on purpose: the tombstone itself, the
+// pending-Socle list, which exists for deleted accounts, and the backstop's
+// erasure times, which hold no ID.
+const EXEMPT = new Set(["accountDeletionsCollection", "notificationDeletionsCollection", "backstopErasuresCollection"]);
 
 async function holding(userId: string): Promise<number> {
   let n = 0;
@@ -248,18 +253,43 @@ describe("after an account is erased, nothing comes back", () => {
     expect(logs.join("\n")).toContain('"event":"account_tombstones_expired","count":1');
   });
 
-  it("every insert and upsert that sets a userId is guarded: a new one without the tombstone check fails here", () => {
-    // Exempt on purpose: the tombstone itself, and the pending-Socle list,
-    // which exists for deleted accounts.
-    const exempt = ["server/account-erasure.ts", "server/notification-deletion.ts"];
-    const production = walk(SRC).filter(
-      (f) => /\.(ts|tsx)$/.test(f) && !f.endsWith(".test.ts") && !f.includes("/test/") && !f.includes("/vendor/"),
-    );
-    const creating = production.filter((f) => /\.insertOne\(|\.insertMany\(|upsert: true/.test(readFileSync(f, "utf8")));
-    const unguarded = creating
-      .map((f) => relative(SRC, f))
-      .filter((f) => !exempt.includes(f) && !/\b(refuseErased|isErased)\(/.test(readFileSync(join(SRC, f), "utf8")));
+  it("every insert, and every write that can upsert, is guarded: a new one without the tombstone check fails here", () => {
+    const unguarded = unguardedWrites(appSources(), EXEMPT);
     expect(unguarded).toEqual([]);
-    expect(creating.length).toBeGreaterThan(10);
+    expect(countCreatingWrites(appSources())).toBeGreaterThan(20);
+  });
+
+  it("checks each write, not each file: an unguarded one fails even next to a guarded one", () => {
+    const fixture = [
+      'import { refuseErased } from "~/server/account-erasure";',
+      "export async function guarded(userId: string) {",
+      "  await refuseErased(userId);",
+      "  await tasksCollection.insertOne({ userId });",
+      "}",
+      "export async function unguarded(userId: string) {",
+      "  await goalsCollection.insertOne({ userId });",
+      "}",
+      "export async function guardTooLate(userId: string) {",
+      "  await userSettingsCollection.updateOne({ userId }, { $set: {} }, { upsert: true });",
+      "  await refuseErased(userId);",
+      "}",
+      "export async function guardOutsideTheClosure(userId: string) {",
+      "  await refuseErased(userId);",
+      "  const later = () => notificationStatesCollection.bulkWrite([{ updateOne: { filter: { userId }, update: {}, upsert: true } }]);",
+      "  await later();",
+      "}",
+      "export async function createsNothing(userId: string, upsert: boolean) {",
+      "  await tasksCollection.updateOne({ userId }, { $set: {} });",
+      "  await tasksCollection.updateOne({ userId }, { $set: {} }, { upsert: false });",
+      "  await notificationDeletionsCollection.updateOne({ userId }, { $set: {} }, { upsert: true });",
+      "  if (await isErased(userId)) return;",
+      "  await goalsCollection.updateOne({ userId }, { $set: {} }, { upsert });",
+      "}",
+    ].join("\n");
+    expect(unguardedWrites([{ file: "server/fixture.ts", text: fixture }], EXEMPT)).toEqual([
+      "server/fixture.ts:7 goalsCollection.insertOne",
+      "server/fixture.ts:10 userSettingsCollection.updateOne",
+      "server/fixture.ts:15 notificationStatesCollection.bulkWrite",
+    ]);
   });
 });

@@ -20,7 +20,9 @@ because task text is free text that can name the person and other people.
 | `backstopErasures` | Holds no ID: the time of each of the backstop's erasures, kept one day |
 
 A new collection that holds a `userId` has to join `ON_ERASE` in the same change. Until it
-does, the typecheck fails, and so does `src/server/account-erasure.test.ts`.
+does, the typecheck fails, and so does `src/server/account-erasure.test.ts`. That test also
+reads every file in `src/`, and fails if any of them but `src/server/db/index.ts` opens a
+collection.
 
 ## On Clerk's `user.deleted` event
 
@@ -66,7 +68,10 @@ Every path that can create a document for a person refuses a tombstoned ID:
   route checks again before it inserts.
 - **Every insert, and every upsert that sets `userId`,** calls `refuseErased()` just before it
   writes. This catches a request that was already under way when the account went.
-  `src/server/account-erasure-writes.test.ts` fails on a new one that doesn't.
+  `src/server/account-erasure-writes.test.ts` parses every file in `src/` and checks each such
+  write on its own: it fails on a new one without a guard before it in the same function, even
+  in a file that already has one. Only writes to `accountDeletions`, `notificationDeletions`
+  and `backstopErasures` are exempt.
 - **The daily summary** checks just before each send, including a send with the day's kept
   counts. If a send reached Socle after the deletion, it puts the ID back on Socle's list.
 - **Each cron run** first reads every account ID in the database once, and erases anything
