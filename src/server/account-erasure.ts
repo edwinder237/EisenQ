@@ -6,7 +6,7 @@ import { tombstoneDays } from "~/lib/data-retention";
 import { accountDeletionsCollection, collectionsByName } from "~/server/db";
 import type { CollectionName } from "~/server/db/schema";
 import { RECIPIENT_ID, logNotifications } from "~/server/notification-access";
-import { deleteAtSocle } from "~/server/notification-deletion";
+import { deleteAtSocle, queueDeletion } from "~/server/notification-deletion";
 import type { CallOptions, SocleClient } from "~/server/socle";
 
 // Deleting an EisenQ account erases all of its EisenQ data (Marc's decision,
@@ -16,9 +16,12 @@ import type { CallOptions, SocleClient } from "~/server/socle";
 // the person and other people, so stripping the ID wouldn't anonymize it.
 //
 // The order (the rule's point 5.1): Clerk's signature is checked by the
-// webhook first; then the tombstone is written, every collection's documents
-// for the ID are deleted, and Socle is called. A failure of EisenQ's own
-// database throws, so the webhook answers 500 and Clerk sends the event again.
+// webhook first; then the tombstone is written and Socle's delete is queued
+// (notificationDeletions), every collection's documents for the ID are
+// deleted, and Socle is called. A failure of EisenQ's own database throws, so
+// the webhook answers 500 and Clerk sends the event again; should Clerk never
+// get through, the cron's sweep erases what's left, and its retries send
+// Socle's delete.
 // Every step can run again: a repeated event, an unknown ID or a run after a
 // partial failure end in the same state.
 //
@@ -148,8 +151,8 @@ export async function eraseDocuments(userId: string): Promise<number> {
 }
 
 /**
- * Erases a deleted account: the tombstone, then every collection, then
- * Socle. "erased" once Socle confirmed too; "pending" while the daily job
+ * Erases a deleted account: the tombstone and Socle's delete queued, then
+ * every collection, then Socle. "erased" once Socle confirmed too; "pending" while the daily job
  * still has to retry Socle (EisenQ's own data is gone either way). Throws
  * only when EisenQ's own database fails.
  */
@@ -161,6 +164,8 @@ export async function eraseAccount(
 ): Promise<"erased" | "pending"> {
   assertUserId(userId);
   await writeTombstone(userId, now);
+  // Owed from here on, whatever happens next: the daily job retries it.
+  await queueDeletion(userId, now);
   await eraseDocuments(userId);
   return (await deleteAtSocle(userId, socle, now, call)) === "deleted" ? "erased" : "pending";
 }

@@ -17,6 +17,21 @@ import type { CallOptions, SocleClient } from "~/server/socle";
 export const MAX_DELETIONS_PER_RUN = 20;
 
 /**
+ * Puts the person on the deletions list as their tombstone is written, before
+ * EisenQ's own part runs. If that part fails and Clerk's retries never get
+ * through, the cron's sweep erases what's left, and the daily job still sends
+ * Socle's delete. A first entry has no attempt yet; deleteAtSocle, tried
+ * straight after, takes it off once Socle confirms.
+ */
+export async function queueDeletion(userId: string, now: Date) {
+  await notificationDeletionsCollection.updateOne(
+    { userId },
+    { $setOnInsert: { userId, since: now, attempts: 0 } },
+    { upsert: true },
+  );
+}
+
+/**
  * Puts the person on the deletions list (again), for the daily job to send
  * Socle's delete: after a failure, or after an event that reached Socle once
  * its delete had already run.

@@ -28,12 +28,14 @@ does, the typecheck fails, and so does `src/server/account-erasure.test.ts`.
 
 1. It checks Clerk's signature with `CLERK_WEBHOOK_SIGNING_SECRET`. Without the secret, the
    route answers 404.
-2. It writes the tombstone.
+2. It writes the tombstone, and puts the ID in `notificationDeletions`, Socle's deletions list.
 3. It deletes every erased collection's documents for the ID.
-4. It calls Socle's `POST /v1/notifications/recipients/delete`. If Socle doesn't answer 204,
-   the ID waits in `notificationDeletions`, and each cron run retries it.
+4. It calls Socle's `POST /v1/notifications/recipients/delete`. Once Socle answers 204, the ID
+   leaves `notificationDeletions`. Until then it waits there, and each cron run retries it.
 5. It answers 200. It answers 500 only when EisenQ's own database failed, so Clerk sends the
-   event again.
+   event again. If Clerk's retries never get through, the next cron run's sweep erases what's
+   left (the tombstone is already there), and its retries send Socle's delete (the ID is
+   already on the list).
 
 Running it again is always safe: a repeated event, an unknown ID, or a retry after a partial
 failure all end in the same state. No email is sent, because keeping the address to confirm

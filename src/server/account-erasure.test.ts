@@ -400,6 +400,24 @@ describe("Socle's part, retried by the daily job", () => {
     expect(logs.join("\n")).not.toContain(OTHER);
   });
 
+  it("queues Socle's delete with the tombstone: if EisenQ's part fails and Clerk never gets through, the cron does both", async () => {
+    const spy = vi.spyOn(tasksCollection, "deleteMany").mockRejectedValue(
+      Object.assign(new Error("connection reset"), { name: "MongoNetworkError" }),
+    );
+    // Clerk's event, and each of its retries: EisenQ's database fails after the tombstone.
+    for (let attempt = 0; attempt < 3; attempt++) expect((await post(signed(deleted(OTHER)))).status).toBe(500);
+    expect(await isErased(OTHER)).toBe(true);
+    expect(socle.calls).toEqual([]);
+    expect(await notificationDeletionsCollection.findOne({ userId: OTHER })).toMatchObject({ attempts: 0, since: NOW });
+    spy.mockRestore();
+
+    // The next cron run: the sweep erases what's left, and Socle's delete goes.
+    const summary = await runDigests({ socle: socle.socle, now: NOW, sleep: async () => undefined });
+    expect(summary.deletions).toEqual({ done: 1, pending: 0 });
+    expect(await holding(OTHER)).toEqual(none);
+    expect(socle.to("/recipients/delete").map((c) => c.body.recipientId)).toEqual([OTHER]);
+  });
+
   it("stops retrying at the first one Socle doesn't confirm, so a run's time goes to the summaries", async () => {
     socle.answerNext("/recipients/delete", { status: 503 }, { status: 503 });
     await post(signed(deleted(OTHER)));
