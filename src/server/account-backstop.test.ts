@@ -263,6 +263,55 @@ describe("the missed-event backstop", () => {
     expect(socle.calls).toEqual([]);
   });
 
+  it("keeps one record per account when two runs overlap, so a single later 404 erases nothing", async () => {
+    await task(TASKS_ONLY);
+    // As MongoDB without a unique index: two upserts at once can both insert.
+    accountChecksCollection.racyUpserts = true;
+    // Clerk misses the account once, in two runs at the same moment.
+    clerkWithout(TASKS_ONLY);
+    await Promise.all([run(at(0)), run(at(0))]);
+    expect(accountChecksCollection.uniqueIndexes).toContainEqual(["userId"]);
+
+    // 24 hours on, Clerk finds it: the blip's mark goes.
+    clerkWithout();
+    await run(at(24 * HOURS));
+    // One more 404, a blip too: nothing is erased.
+    clerkWithout(TASKS_ONLY);
+    await run(at(24 * HOURS + 15));
+    expect(await isErased(TASKS_ONLY)).toBe(false);
+    expect(await holding(TASKS_ONLY)).toBe(2);
+    for (const id of [OWNER, TASKS_ONLY]) expect(await accountChecksCollection.countDocuments({ userId: id })).toBe(1);
+    expect(await accountChecksCollection.countDocuments({ missingSince: { $exists: true } })).toBe(0);
+
+    // A week on it's asked again: a first 404 marks it, and that's all.
+    expect(await run(at(8 * DAYS))).toMatchObject({ clerkMissing: { marked: 1, erased: 0 } });
+    expect(await isErased(TASKS_ONLY)).toBe(false);
+  });
+
+  it("clears the mark on every record an account has, should it have two from before the unique index", async () => {
+    await task(TASKS_ONLY);
+    // Put in as they are: the unique index would refuse the second.
+    const marked = { userId: TASKS_ONLY, checkedAt: at(-25 * HOURS), missingSince: at(-25 * HOURS) };
+    accountChecksCollection.docs.push({ ...marked }, { ...marked });
+    // Clerk has it after all.
+    await run(at(0));
+    expect(await accountChecksCollection.countDocuments({ userId: TASKS_ONLY, missingSince: { $exists: true } })).toBe(0);
+    expect(await accountChecksCollection.countDocuments({ userId: TASKS_ONLY, checkedAt: at(0) })).toBe(2);
+
+    // Only one of two marked: the account doesn't count as marked, so a 404
+    // marks it and erases nothing.
+    resetFakeDb();
+    await seedSettings(OWNER);
+    await task(TASKS_ONLY);
+    const unmarked = { userId: TASKS_ONLY, checkedAt: at(-8 * DAYS) };
+    accountChecksCollection.docs.push(unmarked, { ...unmarked, missingSince: at(-8 * DAYS) });
+    await accountChecksCollection.insertOne({ userId: OWNER, checkedAt: at(-1 * HOURS) });
+    clerkWithout(TASKS_ONLY);
+    expect(await run(at(0))).toMatchObject({ clerkMissing: { marked: 1, erased: 0 } });
+    expect(await isErased(TASKS_ONLY)).toBe(false);
+    expect(await accountChecksCollection.countDocuments({ userId: TASKS_ONLY, missingSince: at(0) })).toBe(2);
+  });
+
   it("decides nothing when Clerk can't answer, and asks again at the next run", async () => {
     await task(TASKS_ONLY);
     clerk.users.getUser.mockRejectedValue(Object.assign(new Error("Service unavailable"), { status: 503 }));

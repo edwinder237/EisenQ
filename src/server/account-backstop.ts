@@ -81,16 +81,83 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
-/** Clerk found the account: any earlier 404 was a blip, and it's checked for the week. */
+// One record per account: a unique index on accountChecks.userId, created on
+// first use (as ~/server/capture-token.ts creates its own) and awaited before
+// any write, so two runs at once can't each create one. Should it fail, it's
+// asked for again by the next write, and the backstop still holds: every
+// write reaches each of an account's records, and an account counts as
+// marked only if all of them are (loadChecks).
+let checksIndex: Promise<void> | null = null;
+let checksIndexWarned = false;
+
+function ensureChecksIndex(): Promise<void> {
+  checksIndex ??= accountChecksCollection
+    .createIndex({ userId: 1 }, { unique: true, name: "userId_unique" })
+    .then(
+      () => undefined,
+      (err: unknown) => {
+        checksIndex = null;
+        if (!checksIndexWarned)
+          logNotifications("warn", "account_checks_index_failed", { errorName: errorNameOf(err) });
+        checksIndexWarned = true;
+      },
+    );
+  return checksIndex;
+}
+
+const isDuplicateKey = (err: unknown) =>
+  typeof err === "object" && err !== null && (err as { code?: unknown }).code === 11000;
+
+type CheckUpdate = { $set: Partial<AccountCheck>; $unset?: { missingSince: "" } };
+
+/**
+ * Writes the account's record (each of them, should there be more than one),
+ * or creates it if there's none. Never for an erased account.
+ */
+async function writeCheck(userId: string, update: CheckUpdate): Promise<void> {
+  await ensureChecksIndex();
+  if (await isErased(userId)) return;
+  if ((await accountChecksCollection.updateMany({ userId }, update)).matchedCount > 0) return;
+  try {
+    await accountChecksCollection.updateOne({ userId }, { ...update, $setOnInsert: { userId } }, { upsert: true });
+  } catch (err) {
+    // Another run created it a moment ago, and the unique index refused a second.
+    if (!isDuplicateKey(err)) throw err;
+    await accountChecksCollection.updateMany({ userId }, update);
+  }
+}
+
+/**
+ * Every account's record, by its ID. Should an account have two (from before
+ * the unique index), it counts as checked when the latest was, and as marked
+ * only if every one is, since the latest mark.
+ */
+async function loadChecks(): Promise<Map<string, AccountCheck>> {
+  const latest = (a: Date | undefined, b: Date | undefined) => (a && b ? (a > b ? a : b) : (a ?? b));
+  const checks = new Map<string, AccountCheck>();
+  for (const check of await accountChecksCollection.find({}).toArray()) {
+    const seen = checks.get(check.userId);
+    if (!seen) {
+      checks.set(check.userId, check);
+      continue;
+    }
+    const checkedAt = latest(seen.checkedAt, check.checkedAt);
+    const missingSince =
+      seen.missingSince && check.missingSince ? latest(seen.missingSince, check.missingSince) : undefined;
+    checks.set(check.userId, {
+      userId: check.userId,
+      ...(checkedAt ? { checkedAt } : {}),
+      ...(missingSince ? { missingSince } : {}),
+    } as AccountCheck);
+  }
+  return checks;
+}
+
+/** Clerk found the account: any earlier 404 was a blip, on each of its records, and it's checked for the week. */
 export async function noteFound(userId: string, now: Date, tally: ClerkTally) {
   tally.found++;
   tally.asked.add(userId);
-  if (await isErased(userId)) return;
-  await accountChecksCollection.updateOne(
-    { userId },
-    { $set: { checkedAt: now }, $unset: { missingSince: "" }, $setOnInsert: { userId } },
-    { upsert: true },
-  );
+  await writeCheck(userId, { $set: { checkedAt: now }, $unset: { missingSince: "" } });
 }
 
 /** Clerk answered 404: decided at the run's end, once it knows how many (settleMissing). */
@@ -154,11 +221,10 @@ export async function checkAccounts(
 }> {
   const { now, left } = opts;
   const lookup = opts.lookup ?? accountAddressFor;
+  await ensureChecksIndex();
   // The backstop's erasures over a day old no longer count.
   await backstopErasuresCollection.deleteMany({ at: { $lte: new Date(now.getTime() - DAY_MS) } });
-  const checks = new Map(
-    (await accountChecksCollection.find({}).toArray()).map((c) => [c.userId, c]),
-  );
+  const checks = await loadChecks();
   // A confirmable 404 goes first only while it could be erased.
   const erasing = erasingOn() && !overLimit(await acrossRuns(now), 0);
   const first = (check: AccountCheck | undefined) => erasing && confirmable(check, now);
@@ -242,16 +308,12 @@ async function settleMissing(
       if (await isErased(userId)) continue;
       const check = checks.get(userId);
       if (check?.missingSince === undefined) {
-        await accountChecksCollection.updateOne(
-          { userId },
-          { $set: { checkedAt: now, missingSince: now }, $setOnInsert: { userId } },
-          { upsert: true },
-        );
+        await writeCheck(userId, { $set: { checkedAt: now, missingSince: now } });
         marked++;
       } else if (confirmable(check, now)) {
         confirmed.push(userId);
       } else {
-        await accountChecksCollection.updateOne({ userId }, { $set: { checkedAt: now } });
+        await writeCheck(userId, { $set: { checkedAt: now } });
       }
     } catch (err) {
       logNotifications("error", "account_check_failed", { errorName: errorNameOf(err) });
@@ -279,7 +341,7 @@ async function settleMissing(
     try {
       if (held > 0) {
         // Kept as it is, and asked again at its weekly look-up.
-        await accountChecksCollection.updateOne({ userId }, { $set: { checkedAt: now } });
+        await writeCheck(userId, { $set: { checkedAt: now } });
         continue;
       }
       // Counted first: an erasure that fails part-way is finished by the sweep.

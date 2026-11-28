@@ -95,7 +95,10 @@ the database, not only those with the summary or the bell on:
   3 or fewer again; ops reports it to Marc, who decides about that data.
 - **While erasing is off or held,** a confirmed 404 isn't asked again before its weekly
   look-up, so it doesn't crowd out everyone else's.
-- **Where its state is kept:** `accountChecks`, as `checkedAt` and `missingSince`, and
+- **Where its state is kept:** `accountChecks`, as `checkedAt` and `missingSince`, one record
+  per account: a unique index on `userId` (`userId_unique`), created on first use, keeps two
+  runs at once from each creating one. Clerk finding an account clears the mark on every
+  record it has, and one that has two counts as marked only if both are. Also
   `backstopErasures`, the time of each erasure, without an ID, for the 24-hour count. Each run
   deletes those over a day old.
 
@@ -131,6 +134,7 @@ token.
 | `account_erasures_off` | `ACCOUNT_BACKSTOP_ERASE` isn't `1`, so the run's `held` confirmed 404s were kept. `marked` is every account marked now |
 | `account_erasures_tripped` | The limit across runs held the run's `held` confirmed 404s: `marked` accounts are marked, and the backstop erased `erasedToday` in the last 24 hours |
 | `account_check_misconfigured` | More than 5 404s in a run (`count`), so nobody was marked or erased |
+| `account_checks_index_failed` | The unique index on `accountChecks.userId` couldn't be created (`errorName`), once per server instance. It's asked for again at the next write. If it's a duplicate-key error, ops reports it: two records for one account are left from before the index |
 | `account_check_unavailable` | Clerk couldn't answer `count` look-ups. They're asked again at the next run |
 
 ## Still to record (ops, then eng)
