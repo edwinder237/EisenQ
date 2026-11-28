@@ -1,4 +1,4 @@
-import { DEFAULT_APP_ORIGIN, getAppOrigin, openConnectPage } from "./lib/config.js";
+import { DEFAULT_APP_ORIGIN, getAppOrigin, isTrustedOrigin, openConnectPage } from "./lib/config.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -39,6 +39,10 @@ $("save-origin").addEventListener("click", async () => {
     origin = new URL(raw || DEFAULT_APP_ORIGIN).origin;
   } catch {
     showMessage($("origin-msg"), "Not a valid URL", false);
+    return;
+  }
+  if (!isTrustedOrigin(origin)) {
+    showMessage($("origin-msg"), "Not an EisenQ address", false);
     return;
   }
   await chrome.storage.sync.set({ appOrigin: origin });

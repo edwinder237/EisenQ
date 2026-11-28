@@ -144,7 +144,8 @@ export function privacyNoticePublished(contact: PrivacyContact = privacyContact(
 }
 
 export function privacyContact(): PrivacyContact {
-  // Read directly: Next inlines NEXT_PUBLIC_ values at build time.
+  // Listed in src/env.js. Read directly: Next inlines NEXT_PUBLIC_ values at
+  // build time, and the tests set them per case.
   return privacyContactFrom({
     NEXT_PUBLIC_PRIVACY_OFFICER: process.env.NEXT_PUBLIC_PRIVACY_OFFICER,
     NEXT_PUBLIC_PRIVACY_CONTACT: process.env.NEXT_PUBLIC_PRIVACY_CONTACT,

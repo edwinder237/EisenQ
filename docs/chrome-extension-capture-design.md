@@ -538,9 +538,8 @@ user can always override.
 Two guardrails: the model must return `null` rather than guess when no deadline is stated, and a
 `dueDate` in the past is discarded rather than saved.
 
-Keep this server-side. The dashboard currently decrypts the Gemini key and ships it to the
-browser, mirroring it into `localStorage` (`settings/route.ts:32`, `page.tsx:840`) — don't extend
-that pattern to the extension.
+Keep this server-side. (The dashboard used to decrypt the Gemini key and ship it to the browser;
+since edwinder237/socle#103 no key leaves the server.)
 
 ### 4.9 Dashboard changes
 
@@ -689,6 +688,9 @@ to recover when the handoff misbehaves on someone's machine.
 `matches` does not accept the `$ENV_VAR` interpolation that `host_permissions` does in some build
 tools. Expect to maintain two manifests (or a build step) from the start, and remember that the
 unpacked dev extension has a different ID than the packaged one unless the `key` is shared.
+(EisenQ's answer, edwinder237/socle#103: `extension/manifest.json` is the production manifest, and
+`pnpm extension:dev` writes a dev copy that adds localhost. The extension trusts localhost only when
+its own manifest lists it.)
 
 **18. Never dedupe on `source.url` — only on `externalId`.**
 It reads as the obvious general case and it causes silent data loss. One offers page, one flyer,

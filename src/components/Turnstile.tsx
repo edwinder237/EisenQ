@@ -129,22 +129,3 @@ export function Turnstile({
 
   return <div ref={containerRef} className={className} />;
 }
-
-// Hook for accessing turnstile token
-export function useTurnstileToken() {
-  const tokenRef = useRef<string | null>(null);
-
-  const setToken = useCallback((token: string) => {
-    tokenRef.current = token;
-  }, []);
-
-  const getToken = useCallback(() => {
-    return tokenRef.current;
-  }, []);
-
-  const clearToken = useCallback(() => {
-    tokenRef.current = null;
-  }, []);
-
-  return { setToken, getToken, clearToken };
-}

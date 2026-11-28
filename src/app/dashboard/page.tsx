@@ -5,6 +5,7 @@ import { isBlankStep, requiredStepsLeft, stepProgress } from "~/lib/checklist-st
 import { LinkifiedText } from "~/components/LinkifiedText";
 import { AssistantPanel, type AssistantSuggestion } from "~/components/AssistantPanel";
 import { describeSource } from "~/lib/task-source";
+import { NOT_CONFIGURED, icalFeedStatus, keyChange, secretLabel, statusAfter, type SecretStatus } from "~/lib/secret-status";
 import { AiConnectorsPanel, DEFAULT_MCP_CONFIG, browserTimeZone, mcpConfigEqual, mcpConfigFrom, type McpConfigDraft } from "~/components/AiConnectorsPanel";
 import { DelegateQuadrant } from "~/components/DelegateQuadrant";
 import { useConfirm } from "~/components/ConfirmDialog";
@@ -543,10 +544,13 @@ export default function HomePage() {
 
   // Settings state
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [geminiApiKey, setGeminiApiKey] = useState("");
-  // Claude key for the AI assistant (experimental). Server-only use; never cached in localStorage.
-  const [anthropicApiKey, setAnthropicApiKey] = useState("");
-  const [draftAnthropicKey, setDraftAnthropicKey] = useState("");
+  // Saved keys and calendar feeds stay on the server: the browser only knows
+  // whether each is set, and its last four characters (~/lib/secret-status).
+  // A key's draft is what was typed ("" untouched), or null once removed.
+  const [geminiKey, setGeminiKey] = useState<SecretStatus>(NOT_CONFIGURED);
+  // Claude key for the AI assistant (experimental).
+  const [anthropicKey, setAnthropicKey] = useState<SecretStatus>(NOT_CONFIGURED);
+  const [draftAnthropicKey, setDraftAnthropicKey] = useState<string | null>("");
   const [autoArchiveCompleted, setAutoArchiveCompleted] = useState(false);
   const [draftAutoArchive, setDraftAutoArchive] = useState(false);
   // AI connectors (MCP): applied config from the server, and the Settings draft.
@@ -557,18 +561,18 @@ export default function HomePage() {
   const [integrationView, setIntegrationView] = useState<IntegrationView | null>(null);
   const [integrationCategory, setIntegrationCategory] = useState<IntegrationCategory>("all");
   const [financeApiUrl, setFinanceApiUrl] = useState("");
-  const [financeApiKey, setFinanceApiKey] = useState("");
+  const [financeKey, setFinanceKey] = useState<SecretStatus>(NOT_CONFIGURED);
   const [draftFinanceUrl, setDraftFinanceUrl] = useState("");
-  const [draftFinanceKey, setDraftFinanceKey] = useState("");
+  const [draftFinanceKey, setDraftFinanceKey] = useState<string | null>("");
   const [financeUserId, setFinanceUserId] = useState("");
   const [draftFinanceUserId, setDraftFinanceUserId] = useState("");
   const [financeTesting, setFinanceTesting] = useState(false);
   const [financeTestResult, setFinanceTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   // Myndlist: the reusable-checklist library lives in a separate app the user owns.
   const [myndlistApiUrl, setMyndlistApiUrl] = useState("");
-  const [myndlistApiKey, setMyndlistApiKey] = useState("");
+  const [myndlistKey, setMyndlistKey] = useState<SecretStatus>(NOT_CONFIGURED);
   const [draftMyndlistUrl, setDraftMyndlistUrl] = useState("");
-  const [draftMyndlistKey, setDraftMyndlistKey] = useState("");
+  const [draftMyndlistKey, setDraftMyndlistKey] = useState<string | null>("");
   const [myndlistTesting, setMyndlistTesting] = useState(false);
   const [myndlistTestResult, setMyndlistTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -605,12 +609,13 @@ export default function HomePage() {
     snapshot: TaskChecklistStep[];
   }>>(new Map());
   const [archivedTasks, setArchivedTasks] = useState<Task[]>([]);
-  const [settingsKeyInput, setSettingsKeyInput] = useState("");
-  const [icalUrls, setIcalUrls] = useState<string[]>([]);
+  const [settingsKeyInput, setSettingsKeyInput] = useState<string | null>("");
+  const [icalFeeds, setIcalFeeds] = useState<SecretStatus[]>([]);
   const [settingsIcalInput, setSettingsIcalInput] = useState("");
   const [settingsIcalError, setSettingsIcalError] = useState("");
-  // Settings modal edits are staged as drafts and applied together on Save
-  const [draftIcalUrls, setDraftIcalUrls] = useState<string[]>([]);
+  // Settings modal edits are staged as drafts and applied together on Save.
+  // A saved feed is kept by its position in the saved list; a new one is its address.
+  const [draftIcalFeeds, setDraftIcalFeeds] = useState<({ keep: number; status: SecretStatus } | { add: string })[]>([]);
 
   // Calendar feed state
   interface CalendarEvent { id: string; title: string; start: string; end: string; allDay: boolean; location?: string; }
@@ -1022,17 +1027,14 @@ export default function HomePage() {
   }, []);
 
 
-  // Initialize weather location, Gemini API key, and iCal URLs.
-  // localStorage is a fast cache; the encrypted DB (via /api/settings) is the source of truth.
+  // Initialize the weather location, and what's saved in Settings.
+  // Keys and calendar feeds are never cached in the browser: earlier builds
+  // kept the Gemini key and the feeds in localStorage, so clear those copies.
   useEffect(() => {
     const stored = safeGetItem("eisenq-weather-location");
     if (stored) setWeatherLocation(stored);
-    const storedKey = safeGetItem("eisenq-gemini-api-key");
-    if (storedKey) setGeminiApiKey(storedKey);
-    const storedUrls = safeGetItem("eisenq-ical-urls");
-    if (storedUrls) {
-      try { setIcalUrls(JSON.parse(storedUrls) as string[]); } catch { /* ignore */ }
-    }
+    safeRemoveItem("eisenq-gemini-api-key");
+    safeRemoveItem("eisenq-ical-urls");
     const storedNextAction = safeGetItem(NEXT_ACTION_KEY);
     if (storedNextAction) {
       try { setNextActionChoice(JSON.parse(storedNextAction) as Partial<Record<TaskQuadrant, string>>); } catch { /* ignore */ }
@@ -1043,21 +1045,14 @@ export default function HomePage() {
       try {
         const res = await fetch("/api/settings");
         if (!res.ok) return;
-        const data = (await res.json()) as { geminiApiKey?: string; icalUrls?: string[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: string; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: string; anthropicApiKey?: string; mcp?: unknown };
+        const data = (await res.json()) as { geminiApiKey?: SecretStatus; icalFeeds?: SecretStatus[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: SecretStatus; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: SecretStatus; anthropicApiKey?: SecretStatus; mcp?: unknown };
         if (data.mcp) {
           const mcp = mcpConfigFrom(data.mcp);
           setMcpConfig(mcp);
           setDraftMcp(mcp);
         }
-        if (typeof data.anthropicApiKey === "string") {
-          setAnthropicApiKey(data.anthropicApiKey);
-          setDraftAnthropicKey(data.anthropicApiKey);
-        }
-        if (typeof data.geminiApiKey === "string") {
-          setGeminiApiKey(data.geminiApiKey);
-          if (data.geminiApiKey) safeSetItem("eisenq-gemini-api-key", data.geminiApiKey);
-          else safeRemoveItem("eisenq-gemini-api-key");
-        }
+        if (data.anthropicApiKey) setAnthropicKey(data.anthropicApiKey);
+        if (data.geminiApiKey) setGeminiKey(data.geminiApiKey);
         if (typeof data.autoArchiveCompleted === "boolean") {
           setAutoArchiveCompleted(data.autoArchiveCompleted);
           setDraftAutoArchive(data.autoArchiveCompleted);
@@ -1066,39 +1061,30 @@ export default function HomePage() {
           setFinanceApiUrl(data.financeApiUrl);
           setDraftFinanceUrl(data.financeApiUrl);
         }
-        if (typeof data.financeApiKey === "string") {
-          setFinanceApiKey(data.financeApiKey);
-          setDraftFinanceKey(data.financeApiKey);
-        }
+        if (data.financeApiKey) setFinanceKey(data.financeApiKey);
         if (typeof data.myndlistApiUrl === "string") {
           setMyndlistApiUrl(data.myndlistApiUrl);
           setDraftMyndlistUrl(data.myndlistApiUrl);
         }
-        if (typeof data.myndlistApiKey === "string") {
-          setMyndlistApiKey(data.myndlistApiKey);
-          setDraftMyndlistKey(data.myndlistApiKey);
-        }
+        if (data.myndlistApiKey) setMyndlistKey(data.myndlistApiKey);
         if (typeof data.financeUserId === "string") {
           setFinanceUserId(data.financeUserId);
           setDraftFinanceUserId(data.financeUserId);
         }
-        if (Array.isArray(data.icalUrls)) {
-          setIcalUrls(data.icalUrls);
-          safeSetItem("eisenq-ical-urls", JSON.stringify(data.icalUrls));
-        }
+        if (Array.isArray(data.icalFeeds)) setIcalFeeds(data.icalFeeds);
       } catch { /* offline — keep cached values */ }
     })();
   }, []);
 
-  // Persist settings to the encrypted DB. localStorage cache is updated by callers
-  // for instant reads; this fire-and-forget call keeps the server in sync.
-  const persistSettings = useCallback((partial: { geminiApiKey?: string; icalUrls?: string[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: string; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: string; anthropicApiKey?: string; mcp?: McpConfigDraft & { preferences: { timeZone?: string } } }) => {
-    void fetch("/api/settings", {
+  // Persist settings to the encrypted DB. Resolves once saved (or failed), for
+  // callers whose next request reads what was just saved on the server.
+  const persistSettings = useCallback((partial: { geminiApiKey?: string; icalFeeds?: { keep: number[]; add: string[] }; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: string; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: string; anthropicApiKey?: string; mcp?: McpConfigDraft & { preferences: { timeZone?: string } } }) =>
+    fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(partial),
-    }).catch(() => { /* ignore — cache still holds the value */ });
-  }, []);
+    }).then(() => undefined, () => undefined),
+  []);
 
   // Runs one real request against whatever is typed in the Integrations form,
   // so credentials can be checked before saving them.
@@ -1111,7 +1097,8 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           financeApiUrl: draftFinanceUrl.trim(),
-          financeApiKey: draftFinanceKey.trim(),
+          // Untouched: left out, so the server tests the saved key.
+          financeApiKey: keyChange(draftFinanceKey, financeKey),
           financeUserId: draftFinanceUserId.trim(),
           date: format(new Date(), "yyyy-MM-dd"),
         }),
@@ -1126,7 +1113,7 @@ export default function HomePage() {
     } finally {
       setFinanceTesting(false);
     }
-  }, [draftFinanceUrl, draftFinanceKey, draftFinanceUserId]);
+  }, [draftFinanceUrl, draftFinanceKey, draftFinanceUserId, financeKey]);
 
   // Runs one real request against whatever is typed in the Myndlist fields,
   // so a key can be checked before saving it.
@@ -1139,7 +1126,7 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           myndlistApiUrl: draftMyndlistUrl.trim(),
-          myndlistApiKey: draftMyndlistKey.trim(),
+          myndlistApiKey: keyChange(draftMyndlistKey, myndlistKey),
         }),
       });
       const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
@@ -1152,7 +1139,7 @@ export default function HomePage() {
     } finally {
       setMyndlistTesting(false);
     }
-  }, [draftMyndlistUrl, draftMyndlistKey]);
+  }, [draftMyndlistUrl, draftMyndlistKey, myndlistKey]);
 
   // ===== Checklist library =====
   // Fetched lazily, never on mount: a user who has not connected Myndlist should
@@ -1288,15 +1275,15 @@ export default function HomePage() {
   // Whether the Settings drafts differ from the applied values
   const settingsDirty =
     locationInput.trim() !== weatherLocation ||
-    settingsKeyInput.trim() !== geminiApiKey ||
-    draftAnthropicKey.trim() !== anthropicApiKey ||
-    draftIcalUrls.length !== icalUrls.length ||
-    draftIcalUrls.some((u, i) => u !== icalUrls[i]) ||
+    keyChange(settingsKeyInput, geminiKey) !== undefined ||
+    keyChange(draftAnthropicKey, anthropicKey) !== undefined ||
+    draftIcalFeeds.length !== icalFeeds.length ||
+    draftIcalFeeds.some((f, i) => !("keep" in f) || f.keep !== i) ||
     draftAutoArchive !== autoArchiveCompleted ||
     draftFinanceUrl.trim() !== financeApiUrl ||
-    draftFinanceKey.trim() !== financeApiKey ||
+    keyChange(draftFinanceKey, financeKey) !== undefined ||
     draftMyndlistUrl.trim() !== myndlistApiUrl ||
-    draftMyndlistKey.trim() !== myndlistApiKey ||
+    keyChange(draftMyndlistKey, myndlistKey) !== undefined ||
     draftFinanceUserId.trim() !== financeUserId ||
     !mcpConfigEqual(draftMcp, mcpConfig) ||
     !notificationPrefsEqual(draftNotifPrefs, notifPrefs);
@@ -1314,53 +1301,47 @@ export default function HomePage() {
       setWeatherLocation(loc);
       safeSetItem("eisenq-weather-location", loc);
     }
-    const key = settingsKeyInput.trim();
-    if (key !== geminiApiKey) {
-      if (key) {
-        setGeminiApiKey(key);
-        safeSetItem("eisenq-gemini-api-key", key);
-        persistSettings({ geminiApiKey: key });
-      } else {
-        setGeminiApiKey("");
-        safeRemoveItem("eisenq-gemini-api-key");
-        persistSettings({ geminiApiKey: "" });
-        setClothingSuggestion("");
-      }
+    // The Gemini and calendar requests read what's saved on the server, so
+    // their state changes once the save has landed.
+    const gKey = keyChange(settingsKeyInput, geminiKey);
+    if (gKey !== undefined) {
+      if (!gKey) setClothingSuggestion("");
+      void persistSettings({ geminiApiKey: gKey }).then(() => setGeminiKey(statusAfter(gKey, geminiKey)));
     }
-    const aKey = draftAnthropicKey.trim();
-    if (aKey !== anthropicApiKey) {
-      setAnthropicApiKey(aKey);
-      persistSettings({ anthropicApiKey: aKey });
+    const aKey = keyChange(draftAnthropicKey, anthropicKey);
+    if (aKey !== undefined) {
+      setAnthropicKey(statusAfter(aKey, anthropicKey));
+      void persistSettings({ anthropicApiKey: aKey });
     }
-    const urlsChanged =
-      draftIcalUrls.length !== icalUrls.length || draftIcalUrls.some((u, i) => u !== icalUrls[i]);
-    if (urlsChanged) {
-      setIcalUrls(draftIcalUrls);
-      safeSetItem("eisenq-ical-urls", JSON.stringify(draftIcalUrls));
-      persistSettings({ icalUrls: draftIcalUrls });
-      if (!draftIcalUrls.length) setCalendarGroups([]);
+    const feedsChanged =
+      draftIcalFeeds.length !== icalFeeds.length || draftIcalFeeds.some((f, i) => !("keep" in f) || f.keep !== i);
+    if (feedsChanged) {
+      const keep = draftIcalFeeds.flatMap((f) => ("keep" in f ? [f.keep] : []));
+      const add = draftIcalFeeds.flatMap((f) => ("add" in f ? [f.add] : []));
+      const next = draftIcalFeeds.map((f) => ("keep" in f ? f.status : icalFeedStatus(f.add)));
+      if (!next.length) setCalendarGroups([]);
+      void persistSettings({ icalFeeds: { keep, add } }).then(() => setIcalFeeds(next));
     }
     if (draftAutoArchive !== autoArchiveCompleted) {
       setAutoArchiveCompleted(draftAutoArchive);
-      persistSettings({ autoArchiveCompleted: draftAutoArchive });
+      void persistSettings({ autoArchiveCompleted: draftAutoArchive });
     }
     const fUrl = draftFinanceUrl.trim();
-    const fKey = draftFinanceKey.trim();
+    const fKey = keyChange(draftFinanceKey, financeKey);
     const fUid = draftFinanceUserId.trim();
-    if (fUrl !== financeApiUrl || fKey !== financeApiKey || fUid !== financeUserId) {
+    if (fUrl !== financeApiUrl || fKey !== undefined || fUid !== financeUserId) {
       setFinanceApiUrl(fUrl);
-      setFinanceApiKey(fKey);
+      setFinanceKey(statusAfter(fKey, financeKey));
       setFinanceUserId(fUid);
-      persistSettings({ financeApiUrl: fUrl, financeApiKey: fKey, financeUserId: fUid });
       // The day-ends strip is driven by this endpoint, so refresh it once saved.
-      setTimeout(() => void fetchPaymentsDue(paymentsDate), 400);
+      void persistSettings({ financeApiUrl: fUrl, financeApiKey: fKey, financeUserId: fUid }).then(() => fetchPaymentsDue(paymentsDate));
     }
     const mUrl = draftMyndlistUrl.trim();
-    const mKey = draftMyndlistKey.trim();
-    if (mUrl !== myndlistApiUrl || mKey !== myndlistApiKey) {
+    const mKey = keyChange(draftMyndlistKey, myndlistKey);
+    if (mUrl !== myndlistApiUrl || mKey !== undefined) {
       setMyndlistApiUrl(mUrl);
-      setMyndlistApiKey(mKey);
-      persistSettings({ myndlistApiUrl: mUrl, myndlistApiKey: mKey });
+      setMyndlistKey(statusAfter(mKey, myndlistKey));
+      void persistSettings({ myndlistApiUrl: mUrl, myndlistApiKey: mKey });
       // The library is fetched lazily, so just drop the cache; the next open refetches.
       setMyndlistTemplates([]);
       setMyndlistFetchedAt(0);
@@ -1369,7 +1350,7 @@ export default function HomePage() {
       setMcpConfig(draftMcp);
       // The browser's zone rides along, so "due Friday" from an AI app means
       // 9:00 on this person's Friday.
-      persistSettings({ mcp: { ...draftMcp, preferences: { ...draftMcp.preferences, timeZone: browserTimeZone() } } });
+      void persistSettings({ mcp: { ...draftMcp, preferences: { ...draftMcp.preferences, timeZone: browserTimeZone() } } });
     }
     setSettingsIcalInput("");
     setSettingsIcalError("");
@@ -1386,11 +1367,11 @@ export default function HomePage() {
       setSettingsIcalError("Enter a valid URL.");
       return;
     }
-    if (draftIcalUrls.includes(trimmed)) {
+    if (draftIcalFeeds.some((f) => "add" in f && f.add === trimmed)) {
       setSettingsIcalError("This URL is already added.");
       return;
     }
-    setDraftIcalUrls([...draftIcalUrls, trimmed]);
+    setDraftIcalFeeds([...draftIcalFeeds, { add: trimmed }]);
     setSettingsIcalInput("");
     setSettingsIcalError("");
   };
@@ -1495,7 +1476,7 @@ export default function HomePage() {
   }, []);
 
   const fetchClothingSuggestion = useCallback(async (activity?: string, signal?: AbortSignal) => {
-    if (!geminiApiKey || !weatherData) return;
+    if (!geminiKey.configured || !weatherData) return;
 
     // Check cache — skip API call if we already have a suggestion for this combo
     const cacheKey = `${weatherLocation}-${weatherData.temp}-${weatherData.weatherCode}-${activity ?? ""}`;
@@ -1523,7 +1504,6 @@ export default function HomePage() {
           condition,
           hourlyForecast,
           activity: activity ?? "",
-          apiKey: geminiApiKey,
         }),
       });
       if (res.ok) {
@@ -1542,7 +1522,7 @@ export default function HomePage() {
     } finally {
       if (!signal?.aborted) setClothingLoading(false);
     }
-  }, [geminiApiKey, weatherData, weatherLocation]);
+  }, [geminiKey, weatherData, weatherLocation]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1563,21 +1543,20 @@ export default function HomePage() {
 
   // Fetch the AI what-to-wear line for the masthead once weather + a Gemini key are available
   useEffect(() => {
-    if (!weatherData || !geminiApiKey) return;
+    if (!weatherData || !geminiKey.configured) return;
     const controller = new AbortController();
     void fetchClothingSuggestion(undefined, controller.signal);
     return () => controller.abort();
-  }, [weatherData, geminiApiKey, fetchClothingSuggestion]);
+  }, [weatherData, geminiKey, fetchClothingSuggestion]);
 
-  // Calendar feed functions
-  const fetchCalendarEvents = useCallback(async (urls: string[], signal?: AbortSignal) => {
-    if (!urls.length) return;
+  // Calendar feed functions. The server reads the person's saved feeds.
+  const fetchCalendarEvents = useCallback(async (signal?: AbortSignal) => {
     setCalendarLoading(true);
     try {
       const res = await fetch("/api/calendar/feeds", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ urls, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+        body: JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
         signal,
       });
       if (signal?.aborted) return;
@@ -1593,30 +1572,28 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (!icalUrls.length) return;
+    if (!icalFeeds.length) return;
     const controller = new AbortController();
-    void fetchCalendarEvents(icalUrls, controller.signal);
+    void fetchCalendarEvents(controller.signal);
     return () => controller.abort();
-  }, [icalUrls, fetchCalendarEvents]);
+  }, [icalFeeds, fetchCalendarEvents]);
 
   // Refresh calendar when tab regains focus
   useEffect(() => {
-    if (!icalUrls.length) return;
-    const onFocus = () => { void fetchCalendarEvents(icalUrls); };
+    if (!icalFeeds.length) return;
+    const onFocus = () => { void fetchCalendarEvents(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [icalUrls, fetchCalendarEvents]);
+  }, [icalFeeds, fetchCalendarEvents]);
 
   // Fetch iCal events for an arbitrary date range (used by Task Planning)
-  const fetchPlanningEvents = useCallback(async (urls: string[], rangeStart: Date, rangeEnd: Date, signal?: AbortSignal) => {
-    if (!urls.length) { setPlanningEvents([]); setPlanningLoading(false); return; }
+  const fetchPlanningEvents = useCallback(async (rangeStart: Date, rangeEnd: Date, signal?: AbortSignal) => {
     setPlanningLoading(true);
     try {
       const res = await fetch("/api/calendar/feeds", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          urls,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           rangeStart: rangeStart.toISOString(),
           rangeEnd: rangeEnd.toISOString(),
@@ -1636,7 +1613,7 @@ export default function HomePage() {
 
   // Refetch planning events whenever the drawer opens or the viewed range changes
   useEffect(() => {
-    if (!isCalendarDrawerOpen || !icalUrls.length) { setPlanningEvents([]); setPlanningLoading(false); return; }
+    if (!isCalendarDrawerOpen || !icalFeeds.length) { setPlanningEvents([]); setPlanningLoading(false); return; }
     let rangeStart: Date;
     let rangeEnd: Date;
     if (calendarView === "day") {
@@ -1654,9 +1631,9 @@ export default function HomePage() {
       rangeEnd = endOfWeek(endOfMonth(selectedDate), { weekStartsOn: 0 });
     }
     const controller = new AbortController();
-    void fetchPlanningEvents(icalUrls, rangeStart, rangeEnd, controller.signal);
+    void fetchPlanningEvents(rangeStart, rangeEnd, controller.signal);
     return () => controller.abort();
-  }, [isCalendarDrawerOpen, calendarView, gridDays, selectedDate, icalUrls, fetchPlanningEvents]);
+  }, [isCalendarDrawerOpen, calendarView, gridDays, selectedDate, icalFeeds, fetchPlanningEvents]);
 
   // Checklist functions
   const fetchChecklistItems = async () => {
@@ -3688,10 +3665,10 @@ export default function HomePage() {
   // scheduled tasks are ordered by date and can't be moved by sortOrder.
   // Open Settings with every draft reset to the saved values.
   const openSettings = (section: SettingsSection, view: IntegrationView | null = null) => {
-    setSettingsKeyInput(geminiApiKey); setDraftAnthropicKey(anthropicApiKey); setLocationInput(weatherLocation);
-    setDraftIcalUrls(icalUrls); setSettingsIcalInput(""); setSettingsIcalError(""); setDraftAutoArchive(autoArchiveCompleted);
-    setDraftFinanceUrl(financeApiUrl); setDraftFinanceKey(financeApiKey); setDraftFinanceUserId(financeUserId); setFinanceTestResult(null);
-    setDraftMyndlistUrl(myndlistApiUrl); setDraftMyndlistKey(myndlistApiKey); setMyndlistTestResult(null);
+    setSettingsKeyInput(""); setDraftAnthropicKey(""); setLocationInput(weatherLocation);
+    setDraftIcalFeeds(icalFeeds.map((status, keep) => ({ keep, status }))); setSettingsIcalInput(""); setSettingsIcalError(""); setDraftAutoArchive(autoArchiveCompleted);
+    setDraftFinanceUrl(financeApiUrl); setDraftFinanceKey(""); setDraftFinanceUserId(financeUserId); setFinanceTestResult(null);
+    setDraftMyndlistUrl(myndlistApiUrl); setDraftMyndlistKey(""); setMyndlistTestResult(null);
     setDraftMcp(mcpConfig);
     setDraftNotifPrefs(notifPrefs);
     if (notifApi) {
@@ -4126,7 +4103,7 @@ export default function HomePage() {
               )}
             </button>
             <div className="flex gap-1">
-              {anthropicApiKey && (
+              {anthropicKey.configured && (
                 <button className="navbtn" onClick={() => setIsAssistantOpen(true)} title="Assistant">
                   <Sparkles className="w-[17px] h-[17px]" />
                 </button>
@@ -4407,7 +4384,7 @@ export default function HomePage() {
                 {calendarView === "day" && (() => {
                   const dayTasks = getTasksForDate(selectedDate);
                   const dayEvents = getEventsForDate(selectedDate);
-                  const showEventSkeleton = planningLoading && icalUrls.length > 0;
+                  const showEventSkeleton = planningLoading && icalFeeds.length > 0;
                   return (
                   <div className="space-y-3">
                     {!showEventSkeleton && dayTasks.length === 0 && dayEvents.length === 0 ? (
@@ -4554,7 +4531,7 @@ export default function HomePage() {
                       events={planningEvents}
                       tasks={tasks}
                       goals={goals}
-                      loading={planningLoading && icalUrls.length > 0}
+                      loading={planningLoading && icalFeeds.length > 0}
                       onSchedule={scheduleTaskAt}
                       onOpenTask={openCalendarTaskForEdit}
                       onCreateAt={openCalendarTaskForCreateAt}
@@ -6296,7 +6273,7 @@ export default function HomePage() {
           <div style={{ padding: "20px 22px 0" }} className="flex flex-col gap-2">
             {!myndlistConfigured ? (
               <div className="rounded-[13px] text-[13px] leading-[1.55]" style={{ padding: "16px", background: "var(--form-bg)", border: "1px solid var(--form-bd)", color: "var(--muted)" }}>
-                Connect Myndlist in <button onClick={() => { closeChecklistLibrary(); setSettingsSection("integrations"); setIntegrationView("myndlist"); setDraftMyndlistUrl(myndlistApiUrl); setDraftMyndlistKey(myndlistApiKey); setMyndlistTestResult(null); setIsSettingsOpen(true); }} className="font-semibold" style={{ color: "var(--accent)" }}>Settings → Integrations</button> to reuse its checklists here.
+                Connect Myndlist in <button onClick={() => { closeChecklistLibrary(); setSettingsSection("integrations"); setIntegrationView("myndlist"); setDraftMyndlistUrl(myndlistApiUrl); setDraftMyndlistKey(""); setMyndlistTestResult(null); setIsSettingsOpen(true); }} className="font-semibold" style={{ color: "var(--accent)" }}>Settings → Integrations</button> to reuse its checklists here.
               </div>
             ) : myndlistLoading && myndlistTemplates.length === 0 ? (
               <>
@@ -7341,9 +7318,9 @@ export default function HomePage() {
                 // Every connection in one list: what it does, and whether it's on.
                 const rows: { id: IntegrationView | "extension"; cat: Exclude<IntegrationCategory, "all">; name: string; desc: string; status: string; on: boolean }[] = [
                   { id: "ai", cat: "ai", name: "AI connectors", desc: "Let Claude, ChatGPT and other AI apps work with your tasks.", status: mcpConfig.enabled ? "On" : "Off", on: mcpConfig.enabled },
-                  { id: "assistant", cat: "ai", name: "Claude assistant", desc: "Prioritization suggestions inside EisenQ, on your Claude key.", status: anthropicApiKey ? "Connected" : "Not set up", on: !!anthropicApiKey },
-                  { id: "gemini", cat: "ai", name: "Google Gemini", desc: "What-to-wear line and deadline suggestions for captures.", status: geminiApiKey ? "Connected" : "Not set up", on: !!geminiApiKey },
-                  { id: "calendar", cat: "calendar", name: "Calendar feeds", desc: "Today's events from Google, Apple or Outlook calendars.", status: icalUrls.length ? `${icalUrls.length} feed${icalUrls.length === 1 ? "" : "s"}` : "Not set up", on: icalUrls.length > 0 },
+                  { id: "assistant", cat: "ai", name: "Claude assistant", desc: "Prioritization suggestions inside EisenQ, on your Claude key.", status: anthropicKey.configured ? "Connected" : "Not set up", on: anthropicKey.configured },
+                  { id: "gemini", cat: "ai", name: "Google Gemini", desc: "What-to-wear line and deadline suggestions for captures.", status: geminiKey.configured ? "Connected" : "Not set up", on: geminiKey.configured },
+                  { id: "calendar", cat: "calendar", name: "Calendar feeds", desc: "Today's events from Google, Apple or Outlook calendars.", status: icalFeeds.length ? `${icalFeeds.length} feed${icalFeeds.length === 1 ? "" : "s"}` : "Not set up", on: icalFeeds.length > 0 },
                   { id: "cashfold", cat: "finance", name: "CashFold", desc: "Payments due today, above the Priority Matrix.", status: financeApiUrl ? "Connected" : "Not set up", on: !!financeApiUrl },
                   { id: "myndlist", cat: "tools", name: "Myndlist", desc: "Reusable checklists to attach to tasks.", status: myndlistApiUrl ? "Connected" : "Not set up", on: !!myndlistApiUrl },
                   { id: "extension", cat: "tools", name: "Chrome extension", desc: "Turn any page, selection or Gmail thread into a task.", status: "Set up ↗", on: false },
@@ -7481,15 +7458,16 @@ export default function HomePage() {
                 </p>
                 <input
                   type="password"
-                  value={settingsKeyInput}
+                  value={settingsKeyInput ?? ""}
                   onChange={(e) => setSettingsKeyInput(e.target.value)}
-                  placeholder="AIza..."
+                  placeholder={(settingsKeyInput !== null && secretLabel(geminiKey)) || "AIza..."}
+                  autoComplete="off"
                   className="w-full text-[13.5px] rounded-[10px] outline-none"
                   style={{ padding: "10px 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" }}
                 />
-                {settingsKeyInput && (
+                {settingsKeyInput !== null && (settingsKeyInput || geminiKey.configured) && (
                   <button
-                    onClick={() => setSettingsKeyInput("")}
+                    onClick={() => setSettingsKeyInput(geminiKey.configured ? null : "")}
                     className="text-[12px] font-medium mt-2"
                     style={{ color: "var(--tag-fg)" }}
                   >
@@ -7510,16 +7488,16 @@ export default function HomePage() {
                 </p>
                 <input
                   type="password"
-                  value={draftAnthropicKey}
+                  value={draftAnthropicKey ?? ""}
                   onChange={(e) => setDraftAnthropicKey(e.target.value)}
-                  placeholder="sk-ant-..."
+                  placeholder={(draftAnthropicKey !== null && secretLabel(anthropicKey)) || "sk-ant-..."}
                   autoComplete="off"
                   className="w-full text-[13.5px] rounded-[10px] outline-none"
                   style={{ padding: "10px 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" }}
                 />
-                {draftAnthropicKey && (
+                {draftAnthropicKey !== null && (draftAnthropicKey || anthropicKey.configured) && (
                   <button
-                    onClick={() => setDraftAnthropicKey("")}
+                    onClick={() => setDraftAnthropicKey(anthropicKey.configured ? null : "")}
                     className="text-[12px] font-medium mt-2"
                     style={{ color: "var(--tag-fg)" }}
                   >
@@ -7538,14 +7516,14 @@ export default function HomePage() {
                 <p className="text-[12px] mb-3" style={{ color: "var(--muted)" }}>
                   Add .ics feed URLs from Google, Apple, or Outlook. Today&apos;s events appear next to your routine. For Google, use the <strong>Secret address in iCal format</strong> — not the public URL.
                 </p>
-                {draftIcalUrls.length > 0 && (
+                {draftIcalFeeds.length > 0 && (
                   <div className="flex flex-col gap-1.5 mb-3">
-                    {draftIcalUrls.map((url, i) => (
+                    {draftIcalFeeds.map((feed, i) => (
                       <div key={i} className="flex items-center gap-2 text-[12px] rounded-[10px]" style={{ padding: "9px 12px", background: "var(--tint)" }}>
                         <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--muted)" }} />
-                        <span className="flex-1 truncate font-mono" style={{ color: "var(--ink3)" }}>{url}</span>
+                        <span className="flex-1 truncate font-mono" style={{ color: "var(--ink3)" }}>{"keep" in feed ? secretLabel(feed.status) : feed.add}</span>
                         <button
-                          onClick={() => setDraftIcalUrls(draftIcalUrls.filter((_, j) => j !== i))}
+                          onClick={() => setDraftIcalFeeds(draftIcalFeeds.filter((_, j) => j !== i))}
                           className="shrink-0 p-1 rounded" style={{ color: "var(--tag-fg)" }}
                           aria-label="Remove calendar feed"
                         >
@@ -7616,9 +7594,10 @@ export default function HomePage() {
                 <label className="block text-[12px] mb-1.5" style={{ color: "var(--ink3)" }}>API key</label>
                 <input
                   type="password"
-                  value={draftFinanceKey}
+                  value={draftFinanceKey ?? ""}
                   onChange={(e) => { setDraftFinanceKey(e.target.value); setFinanceTestResult(null); }}
-                  placeholder="Sent as the X-API-Key header"
+                  placeholder={(draftFinanceKey !== null && secretLabel(financeKey)) || "Sent as the X-API-Key header"}
+                  autoComplete="off"
                   className="w-full text-[13px] rounded-[10px] outline-none"
                   style={{ padding: "10px 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" }}
                 />
@@ -7636,8 +7615,8 @@ export default function HomePage() {
                     >
                       {financeTesting ? "Testing…" : "Test connection"}
                     </button>
-                    {(draftFinanceUrl || draftFinanceKey || draftFinanceUserId) && (
-                      <button onClick={() => { setDraftFinanceUrl(""); setDraftFinanceKey(""); setDraftFinanceUserId(""); setFinanceTestResult(null); }}
+                    {(draftFinanceUrl || draftFinanceUserId || (draftFinanceKey !== null && (draftFinanceKey || financeKey.configured))) && (
+                      <button onClick={() => { setDraftFinanceUrl(""); setDraftFinanceKey(financeKey.configured ? null : ""); setDraftFinanceUserId(""); setFinanceTestResult(null); }}
                         className="text-[12.5px] font-semibold" style={{ color: "var(--tag-fg)" }}>
                         Disconnect
                       </button>
@@ -7687,9 +7666,10 @@ export default function HomePage() {
                   <label className="block text-[12px] mb-1.5" style={{ color: "var(--ink3)" }}>API key</label>
                   <input
                     type="password"
-                    value={draftMyndlistKey}
+                    value={draftMyndlistKey ?? ""}
                     onChange={(e) => { setDraftMyndlistKey(e.target.value); setMyndlistTestResult(null); }}
-                    placeholder="mynd_…"
+                    placeholder={(draftMyndlistKey !== null && secretLabel(myndlistKey)) || "mynd_…"}
+                    autoComplete="off"
                     className="w-full text-[13px] rounded-[10px] outline-none"
                     style={{ padding: "10px 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" }}
                   />
@@ -7710,8 +7690,8 @@ export default function HomePage() {
                       >
                         {myndlistTesting ? "Testing…" : "Test connection"}
                       </button>
-                      {(draftMyndlistUrl || draftMyndlistKey) && (
-                        <button onClick={() => { setDraftMyndlistUrl(""); setDraftMyndlistKey(""); setMyndlistTestResult(null); }}
+                      {(draftMyndlistUrl || (draftMyndlistKey !== null && (draftMyndlistKey || myndlistKey.configured))) && (
+                        <button onClick={() => { setDraftMyndlistUrl(""); setDraftMyndlistKey(myndlistKey.configured ? null : ""); setMyndlistTestResult(null); }}
                           className="text-[12.5px] font-semibold" style={{ color: "var(--tag-fg)" }}>
                           Disconnect
                         </button>

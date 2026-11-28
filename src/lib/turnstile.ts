@@ -2,8 +2,10 @@
  * Cloudflare Turnstile Server-Side Verification
  *
  * This utility verifies Turnstile tokens on the server side.
- * The secret key should be stored in TURNSTILE_SECRET_KEY environment variable.
+ * The secret key is TURNSTILE_SECRET_KEY (src/env.js).
  */
+
+import { env } from "~/env";
 
 interface TurnstileVerifyResponse {
   success: boolean;
@@ -31,12 +33,12 @@ export async function verifyTurnstileToken(
   token: string,
   remoteIp?: string
 ): Promise<VerifyResult> {
-  const secretKey = process.env.TURNSTILE_SECRET_KEY;
+  const secretKey = env.TURNSTILE_SECRET_KEY;
 
   if (!secretKey) {
     console.error("TURNSTILE_SECRET_KEY environment variable is not set");
     // In development without a key, we can optionally allow requests through
-    if (process.env.NODE_ENV === "development") {
+    if (env.NODE_ENV === "development") {
       console.warn("Turnstile verification skipped in development mode");
       return { success: true };
     }
@@ -105,45 +107,4 @@ function mapTurnstileError(errorCodes: string[]): string {
   }
 
   return "Verification failed";
-}
-
-/**
- * Middleware helper to extract and verify Turnstile token from request
- * @param request - The incoming request object
- * @returns Promise with verification result
- */
-interface RequestBody {
-  "cf-turnstile-response"?: string;
-  turnstileToken?: string;
-}
-
-export async function verifyTurnstileFromRequest(
-  request: Request
-): Promise<VerifyResult> {
-  try {
-    // Try to get token from header first
-    const headerToken = request.headers.get("cf-turnstile-response");
-    if (headerToken) {
-      const ip = request.headers.get("cf-connecting-ip") ??
-                 request.headers.get("x-forwarded-for")?.split(",")[0];
-      return verifyTurnstileToken(headerToken, ip ?? undefined);
-    }
-
-    // Try to get from body (for POST requests)
-    const contentType = request.headers.get("content-type");
-    if (contentType?.includes("application/json")) {
-      const body = (await request.clone().json()) as RequestBody;
-      const token = body["cf-turnstile-response"] ?? body.turnstileToken;
-      if (token) {
-        const ip = request.headers.get("cf-connecting-ip") ??
-                   request.headers.get("x-forwarded-for")?.split(",")[0];
-        return verifyTurnstileToken(token, ip ?? undefined);
-      }
-    }
-
-    return { success: false, error: "Missing Turnstile token" };
-  } catch (error) {
-    console.error("Error extracting Turnstile token:", error);
-    return { success: false, error: "Invalid request format" };
-  }
 }

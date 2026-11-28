@@ -4,10 +4,11 @@
 //            ~/server/notification-service.ts.
 //  - "mock": derives notifications in the browser from the tasks and
 //            maintenance already loaded, keeping state in localStorage. For
-//            development and demos without a database.
+//            `pnpm dev` only.
 //
 // Mode: NEXT_PUBLIC_NOTIFICATIONS_MODE ("off" | "mock" | "live", default
-// "live"). ?notifications=mock|live|off overrides it for one page load.
+// "live"; "mock" only in development). On the dev server,
+// ?notifications=mock|live|off overrides it for one page load.
 
 import { deriveNotifications, notNowUntil, snoozeUntil, type DeriveInput } from "./derive";
 import {
@@ -56,18 +57,25 @@ const LEGACY_MODE_KEY = "eisenq-notifications-mode";
 
 export function getNotificationsMode(): NotificationsMode {
   const valid = (v: unknown): v is NotificationsMode => v === "off" || v === "mock" || v === "live";
+  // The address bar and the mock mode are for the dev server only: in a
+  // deployed app nobody can swap the bell for made-up data, or switch it off.
+  const dev = process.env.NODE_ENV === "development";
   if (typeof window !== "undefined") {
     try {
       localStorage.removeItem(LEGACY_MODE_KEY);
     } catch {
       /* storage blocked: nothing to clear */
     }
-    // For development and demos only, and only for this page load.
-    const q = new URLSearchParams(window.location.search).get("notifications");
-    if (valid(q)) return q;
+    if (dev) {
+      const q = new URLSearchParams(window.location.search).get("notifications");
+      if (valid(q)) return q;
+    }
   }
-  const env = process.env.NEXT_PUBLIC_NOTIFICATIONS_MODE;
-  return valid(env) ? env : "live";
+  // Listed in src/env.js. Read directly: Next inlines NEXT_PUBLIC_ values.
+  const build = process.env.NEXT_PUBLIC_NOTIFICATIONS_MODE;
+  if (build === "off") return "off";
+  if (build === "mock" && dev) return "mock";
+  return "live";
 }
 
 // ---------------------------------------------------------------- live ----

@@ -1,8 +1,6 @@
-/**
- * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially useful
- * for Docker builds.
- */
-import "./src/env.js";
+// Importing src/env.js checks every variable when the app builds.
+import { env } from "./src/env.js";
+import { securityHeaders } from "./src/security-headers.js";
 
 /** @type {import("next").NextConfig} */
 const config = {
@@ -12,41 +10,16 @@ const config = {
   // Disable source maps in production to avoid exposing code
   productionBrowserSourceMaps: false,
 
-  // Security headers
+  // Security headers, with the Content Security Policy (src/security-headers.js).
   async headers() {
     return [
       {
         source: "/:path*",
-        headers: [
-          {
-            key: "X-DNS-Prefetch-Control",
-            value: "on",
-          },
-          {
-            key: "Strict-Transport-Security",
-            value: "max-age=63072000; includeSubDomains; preload",
-          },
-          {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
-          },
-          {
-            key: "X-Frame-Options",
-            value: "DENY",
-          },
-          {
-            key: "X-XSS-Protection",
-            value: "1; mode=block",
-          },
-          {
-            key: "Referrer-Policy",
-            value: "strict-origin-when-cross-origin",
-          },
-          {
-            key: "Permissions-Policy",
-            value: "camera=(), microphone=(), geolocation=()",
-          },
-        ],
+        headers: securityHeaders({
+          clerkPublishableKey: env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+          enforce: env.CSP_ENFORCE === "true",
+          dev: env.NODE_ENV === "development",
+        }),
       },
     ];
   },

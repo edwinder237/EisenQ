@@ -11,7 +11,6 @@ import { useConfirm } from "~/components/ConfirmDialog";
 // Settings. Connected apps and activity are live: they load when the tab opens,
 // and revoking applies immediately rather than waiting for Save.
 
-export const MCP_CONNECTOR_URL = "https://www.eisenq.app/api/mcp";
 
 type Quadrant = "urgent-important" | "important-not-urgent" | "urgent-not-important" | "not-urgent-not-important";
 
@@ -204,6 +203,8 @@ export function AiConnectorsPanel({ draft, onChange, savedEnabled }: Props) {
   const [apps, setApps] = useState<ConnectedApp[] | null>(null);
   const [activity, setActivity] = useState<ActivityLine[]>([]);
   const [copied, setCopied] = useState(false);
+  // From the server (MCP_ORIGIN), so it's always the address tokens are bound to.
+  const [connectorUrl, setConnectorUrl] = useState("");
   const [busyClient, setBusyClient] = useState<string | null>(null);
   const zone = browserTimeZone();
 
@@ -211,7 +212,8 @@ export function AiConnectorsPanel({ draft, onChange, savedEnabled }: Props) {
     try {
       const res = await fetch("/api/settings", { cache: "no-store" });
       if (!res.ok) return;
-      const data = (await res.json()) as { mcp?: { clients?: ConnectedApp[]; activity?: ActivityLine[] } };
+      const data = (await res.json()) as { mcpConnectorUrl?: string; mcp?: { clients?: ConnectedApp[]; activity?: ActivityLine[] } };
+      if (data.mcpConnectorUrl) setConnectorUrl(data.mcpConnectorUrl);
       setApps(data.mcp?.clients ?? []);
       setActivity(data.mcp?.activity ?? []);
     } catch {
@@ -230,7 +232,7 @@ export function AiConnectorsPanel({ draft, onChange, savedEnabled }: Props) {
 
   const copyUrl = async () => {
     try {
-      await navigator.clipboard.writeText(MCP_CONNECTOR_URL);
+      await navigator.clipboard.writeText(connectorUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -288,7 +290,7 @@ export function AiConnectorsPanel({ draft, onChange, savedEnabled }: Props) {
         <Section title="Connector address">
           <div className="rounded-[10px] overflow-hidden" style={FIELD}>
             <div className="flex items-center gap-2" style={{ padding: "8px 8px 8px 12px" }}>
-              <code className="flex-1 min-w-0 truncate text-[12.5px]">{MCP_CONNECTOR_URL}</code>
+              <code className="flex-1 min-w-0 truncate text-[12.5px]">{connectorUrl}</code>
               <button
                 type="button"
                 onClick={() => void copyUrl()}

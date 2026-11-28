@@ -39,6 +39,10 @@ const isPublicRoute = createRouteMatcher([
   "/.well-known/oauth-protected-resource(.*)",
   // Clerk's authorization-server metadata, mirrored for older MCP clients.
   "/.well-known/oauth-authorization-server",
+  // Content Security Policy reports. Browsers send them without the session
+  // cookie, from signed-out pages too; the handler logs no personal data.
+  // Exact path.
+  "/api/csp-report",
 ]);
 
 export default clerkMiddleware(async (auth, req) => {

@@ -25,8 +25,9 @@ Click the EisenQ icon. The first time, the panel shows **Connect to EisenQ** —
 if asked, confirm the account, click **Connect this browser**, and that tab closes itself. The panel
 switches to the capture form on its own. (The same button is in the extension's **Options**.)
 
-Connecting points the extension at whichever app you connected from, so connecting from
-`localhost` and from the deployed app both just work.
+Connecting points the extension at the app you connected from: `https://www.eisenq.app` (or
+`https://eisenq.app`). The extension loaded from this folder trusts nothing else, so a token is
+only ever handed over by, and sent to, EisenQ itself.
 
 If the button reports that the extension isn't responding, use **Connect manually with a code
 instead** on that page and paste the code into the options page under *Connect with a code
@@ -34,13 +35,18 @@ instead*.
 
 ### Which address
 
-The extension uses **`https://www.eisenq.app`** by default. Use the `www` address, not a
-`*.vercel.app` one: Clerk's production keys only work on `eisenq.app` and its subdomains, so on
-a Vercel address the sign-in page loads blank. (The bare `eisenq.app` should work too once its
-DNS points only at Vercel.)
+The extension uses **`https://www.eisenq.app`** by default. Clerk's production keys only work on
+`eisenq.app` and its subdomains, so any other address shows a blank sign-in page. A saved address
+the extension doesn't trust is ignored, and the default is used instead.
 
-To test changes locally instead, run `pnpm dev`, set **App** to `http://localhost:3000` in the
-extension's **Options**, and connect from there.
+### Testing against `pnpm dev`
+
+`http://localhost` is trusted only in a **dev build**. Run `pnpm extension:dev`: it writes a copy
+of this folder to `.extension-dev/` (ignored by git) whose manifest also lets `http://localhost`
+message the extension, and names it "EisenQ Capture (dev)". Load that folder unpacked instead of
+this one (they share an ID, so only one can be loaded at a time), run `pnpm dev`, set **App** to
+`http://localhost:3000` in the extension's **Options**, and connect from there. Load this folder
+again when you're done.
 
 ## Use
 

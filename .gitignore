@@ -45,5 +45,8 @@ yarn-error.log*
 # idea files
 .idea
 
+# the capture extension's dev build (pnpm extension:dev)
+/.extension-dev/
+
 # claude code — launch.json is shared, local permissions are not
 .claude/settings.local.json
