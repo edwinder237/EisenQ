@@ -133,10 +133,26 @@ export async function assertPublicUrl(raw: string): Promise<URL> {
   return url;
 }
 
+// Headers that carry a credential: dropped once a redirect leaves the origin
+// the caller set them for, as browsers do with Authorization.
+const CREDENTIAL_HEADER = /^(authorization|proxy-authorization|cookie)$|api[-_]?key|token|secret/i;
+
+/** Same origin, or an upgrade from http to https on the same host and port. */
+function keepsCredentials(from: URL, to: URL): boolean {
+  if (to.origin === from.origin) return true;
+  const defaultPort = (u: URL) => u.port || (u.protocol === "https:" ? "443" : "80");
+  return from.protocol === "http:" && to.protocol === "https:" && to.hostname === from.hostname &&
+    (defaultPort(from) === "80" ? defaultPort(to) === "443" : from.port === to.port);
+}
+
 /**
  * fetch() for user-supplied URLs. Validates the target, then follows redirects
  * manually so each hop is validated too — otherwise a public URL could bounce
  * the request to an internal one.
+ *
+ * A redirect to another origin is followed (calendar feeds move between
+ * hosts, iCloud's for one), but without the caller's credential headers, and
+ * a request body is never sent there: such a redirect is refused instead.
  *
  * Note: this does not pin the resolved address, so a DNS entry that changes
  * between validation and connection could still slip through. Closing that
@@ -144,11 +160,17 @@ export async function assertPublicUrl(raw: string): Promise<URL> {
  */
 export async function safeFetch(raw: string, init?: RequestInit): Promise<Response> {
   let target = raw;
+  let method = (init?.method ?? "GET").toUpperCase();
+  let body = init?.body;
+  const headers = new Headers(init?.headers);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const url = await assertPublicUrl(target);
     const res = await fetch(url, {
       ...init,
+      method,
+      headers,
+      body,
       redirect: "manual",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
@@ -156,7 +178,18 @@ export async function safeFetch(raw: string, init?: RequestInit): Promise<Respon
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       if (!location) return res;
-      target = new URL(location, url).toString();
+      const next = new URL(location, url);
+      // What fetch itself does: a 303, or a 301/302 after a POST, becomes a GET.
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+        if (method !== "HEAD") method = "GET";
+        body = undefined;
+        headers.delete("content-type");
+      }
+      if (!keepsCredentials(url, next)) {
+        if (body !== undefined && body !== null) throw new Error("Refused a redirect that would send the request body to another origin");
+        for (const name of [...headers.keys()]) if (CREDENTIAL_HEADER.test(name)) headers.delete(name);
+      }
+      target = next.toString();
       continue;
     }
     return res;
