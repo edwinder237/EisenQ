@@ -47,6 +47,8 @@ const testEnv = vi.hoisted(() => ({
   SOCLE_API_KEY: undefined as string | undefined,
   // Keys the tombstones (~/server/account-erasure).
   SETTINGS_ENCRYPTION_KEY: "0".repeat(64),
+  // Off unless a test turns it on: the backstop only marks.
+  ACCOUNT_BACKSTOP_ERASE: undefined as string | undefined,
 }));
 
 vi.mock("~/server/db", () => import("~/test/fake-db"));
@@ -281,6 +283,12 @@ describe("the daily summary, for every account", () => {
       await seedSettings(GONE);
       await overdueTask(GONE);
       vi.mocked(clerkClient).mockResolvedValue(fakeClerk({ gone: [GONE] }) as never);
+      // Ops has compared the IDs: the backstop may erase.
+      testEnv.ACCOUNT_BACKSTOP_ERASE = "1";
+    });
+
+    afterEach(() => {
+      testEnv.ACCOUNT_BACKSTOP_ERASE = undefined;
     });
 
     it("gets nothing, and its day stays open, while the backstop decides (~/server/account-backstop)", async () => {

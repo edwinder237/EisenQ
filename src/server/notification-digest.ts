@@ -20,6 +20,7 @@ import {
   noteFound,
   noteMissing,
   withTimeout,
+  type ClerkMissing,
   type ClerkTally,
 } from "~/server/account-backstop";
 import { eraseDocuments, isErased, refuseErased, sweepErased } from "~/server/account-erasure";
@@ -200,8 +201,8 @@ export interface DigestRunSummary {
   windowMissed?: number;
   /** The backstop's own look-ups this run, and those Clerk couldn't answer. Only when it made any. */
   accounts?: { checked: number; unavailable: number };
-  /** People Clerk answered 404 for: newly marked, erased on a second 404, or none of it because Clerk looked misconfigured. */
-  clerkMissing?: { marked: number; erased: number; misconfigured: boolean };
+  /** People Clerk answered 404 for: newly marked, erased on a second 404, held, or none of it because Clerk looked misconfigured. */
+  clerkMissing?: ClerkMissing;
   /** Only when there was any: documents erased again under a tombstoned ID, and tombstones past their days. */
   erasure?: { swept: number; expired: number };
 }
@@ -588,7 +589,9 @@ export async function runDigests(
         ? {
             clerkMissingMarked: clerkMissing.marked,
             clerkMissingErased: clerkMissing.erased,
+            clerkMissingHeld: clerkMissing.held,
             clerkMisconfigured: clerkMissing.misconfigured,
+            clerkLimitTripped: clerkMissing.tripped,
           }
         : {}),
     });

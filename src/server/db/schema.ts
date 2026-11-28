@@ -353,6 +353,14 @@ export interface AccountCheck {
   missingSince?: Date;
 }
 
+// One account the backstop erased, and when: the time only, no ID. It counts
+// the backstop's erasures in the last 24 hours, for its limit across runs
+// (~/server/account-backstop.ts). Each cron run deletes those over a day old.
+export interface BackstopErasure {
+  _id?: ObjectId;
+  at: Date;
+}
+
 // Every collection. Any new one that holds a userId joins ON_ERASE
 // (src/server/account-erasure.ts) in the same change: the typecheck and
 // src/server/account-erasure.test.ts fail until it does.
@@ -366,6 +374,7 @@ export const collections = {
   notificationDeletions: "notificationDeletions",
   accountDeletions: "accountDeletions",
   accountChecks: "accountChecks",
+  backstopErasures: "backstopErasures",
 } as const;
 
 export type CollectionName = keyof typeof collections;

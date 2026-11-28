@@ -17,6 +17,7 @@ because task text is free text that can name the person and other people.
 | `accountChecks` | Erased (the backstop's record, below) |
 | `notificationDeletions` | The raw ID, kept only until Socle answers 204 |
 | `accountDeletions` | The tombstone, which holds no ID |
+| `backstopErasures` | Holds no ID: the time of each of the backstop's erasures, kept one day |
 
 A new collection that holds a `userId` has to join `ON_ERASE` in the same change. Until it
 does, the typecheck fails, and so does `src/server/account-erasure.test.ts`.
@@ -74,17 +75,45 @@ Every path that can create a document for a person refuses a tombstoned ID:
 `src/server/account-backstop.ts`, run by the cron after the summaries, covers every account in
 the database, not only those with the summary or the bell on:
 - **How often:** each account is looked up in EisenQ's Clerk at least once every 7 days. A run
-  asks up to 5, in this order: accounts whose first 404 is 24 hours old, then accounts never
-  asked, then the longest unasked. The summaries' own look-ups count too.
+  asks up to 5, in this order: accounts whose first 404 is 24 hours old (only while the backstop
+  may erase them), then accounts never asked, then the longest unasked. The summaries' own
+  look-ups count too.
+- **It erases only when `ACCOUNT_BACKSTOP_ERASE` is `1`.** Unset, or `0`, it only marks accounts
+  Clerk answers 404 for, and logs counts (`account_erasures_off`). Ops sets it once the
+  database's user IDs have been compared with Clerk's (below). Clerk's `user.deleted` event
+  erases at once either way.
 - **When an account is erased:** only when Clerk answered 404 twice, at least 24 hours apart.
   The same run must also have found someone else in Clerk. If none of its look-ups did, it asks
   one account Clerk found before, as a control.
 - **More than 5 404s in a run:** nobody is marked or erased (`account_check_misconfigured`).
   The backstop never asks more than that limit leaves room for, so it can't trip it on its own.
-- **Where its state is kept:** `accountChecks`, as `checkedAt` and `missingSince`.
+- **Its limit across runs:** if more than 3 accounts are marked, or the backstop would have
+  erased more than 3 in the last 24 hours with this run's, every backstop erasure is held, and
+  each run that marks or holds one logs one warning with the counts
+  (`account_erasures_tripped`). That catches 404s spread over many runs, which the run's own
+  limit can't see: IDs from another Clerk instance, for example. It holds until the marks are
+  3 or fewer again; ops reports it to Marc, who decides about that data.
+- **While erasing is off or held,** a confirmed 404 isn't asked again before its weekly
+  look-up, so it doesn't crowd out everyone else's.
+- **Where its state is kept:** `accountChecks`, as `checkedAt` and `missingSince`, and
+  `backstopErasures`, the time of each erasure, without an ID, for the 24-hour count. Each run
+  deletes those over a day old.
 
 Builds before #105 kept the first 404 in `userSettings.clerkMissingSince`. Nothing reads that
 field now, so those marks start again.
+
+### Before setting `ACCOUNT_BACKSTOP_ERASE=1` (ops, read-only)
+
+Compare the user IDs in EisenQ's database with the users in EisenQ's production Clerk instance.
+Post counts only on the issue, never an ID.
+1. In Atlas, list the distinct `userId` values in `tasks`, `goals`, `checklistItems`,
+   `maintenanceItems`, `userSettings`, `notificationStates` and `accountChecks`, as one set.
+2. List the user IDs of EisenQ's Clerk production instance.
+3. Count the IDs in the database that Clerk doesn't have. Once the backstop has run for a week
+   with the variable unset, `account_erasures_off` gives its own count, as `marked`.
+4. If each of them is an account that was deleted, and there are 3 or fewer, set
+   `ACCOUNT_BACKSTOP_ERASE=1` in the `eisenq` Vercel project, Production, and redeploy. If any
+   could come from another Clerk instance, or there are more, leave it unset and ask Marc.
 
 ## Logs
 
@@ -97,8 +126,10 @@ token.
 | `account_erase_failed` | EisenQ's database failed, so the webhook answered 500 and Clerk retries |
 | `account_erasure_swept` | A cron run erased `count` documents that came back under a tombstoned ID |
 | `account_tombstones_expired` | A cron run deleted `count` tombstones past their period |
-| `account_check_missing` | The backstop `marked` first 404s and `erased` confirmed ones |
+| `account_check_missing` | The backstop `marked` first 404s, `erased` confirmed ones, and `held` confirmed ones it kept |
 | `account_erasures_held` | A run found nobody in Clerk, so `count` confirmed 404s wait |
+| `account_erasures_off` | `ACCOUNT_BACKSTOP_ERASE` isn't `1`, so the run's `held` confirmed 404s were kept. `marked` is every account marked now |
+| `account_erasures_tripped` | The limit across runs held the run's `held` confirmed 404s: `marked` accounts are marked, and the backstop erased `erasedToday` in the last 24 hours |
 | `account_check_misconfigured` | More than 5 404s in a run (`count`), so nobody was marked or erased |
 | `account_check_unavailable` | Clerk couldn't answer `count` look-ups. They're asked again at the next run |
 

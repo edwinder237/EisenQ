@@ -52,7 +52,12 @@ export const ON_ERASE = {
   notificationDeletions: "kept until Socle confirms",
   // Holds no user ID: a keyed hash and a date.
   accountDeletions: "the tombstone",
-} as const satisfies Record<CollectionName, "erase" | "kept until Socle confirms" | "the tombstone">;
+  // The time of each of the backstop's erasures in the last day, without an ID.
+  backstopErasures: "holds no user ID",
+} as const satisfies Record<
+  CollectionName,
+  "erase" | "kept until Socle confirms" | "the tombstone" | "holds no user ID"
+>;
 
 const ERASED = (Object.keys(ON_ERASE) as CollectionName[])
   .filter((name) => ON_ERASE[name] === "erase")

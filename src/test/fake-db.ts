@@ -12,6 +12,7 @@ import { ObjectId } from "mongodb";
 import type {
   AccountCheck,
   AccountDeletion,
+  BackstopErasure,
   ChecklistItem,
   CollectionName,
   Goal,
@@ -326,6 +327,9 @@ export const accountDeletionsCollection = new FakeCollection<
   Loose<AccountDeletion>
 >();
 export const accountChecksCollection = new FakeCollection<Loose<AccountCheck>>();
+export const backstopErasuresCollection = new FakeCollection<
+  Loose<BackstopErasure>
+>();
 export const db = {};
 export const client = {};
 
@@ -340,6 +344,7 @@ export const collectionsByName = {
   notificationDeletions: notificationDeletionsCollection,
   accountDeletions: accountDeletionsCollection,
   accountChecks: accountChecksCollection,
+  backstopErasures: backstopErasuresCollection,
 } satisfies Record<CollectionName, unknown>;
 
 export function resetFakeDb() {

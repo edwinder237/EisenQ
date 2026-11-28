@@ -30,6 +30,8 @@ const testEnv = vi.hoisted(() => ({
   CLERK_WEBHOOK_SIGNING_SECRET: undefined as string | undefined,
   // Keys the tombstones.
   SETTINGS_ENCRYPTION_KEY: "0".repeat(64),
+  // The backstop's erasing is off: Clerk's event erases at once all the same.
+  ACCOUNT_BACKSTOP_ERASE: undefined as string | undefined,
 }));
 
 vi.mock("~/server/db", () => import("~/test/fake-db"));
@@ -111,10 +113,10 @@ const SAMPLES: Partial<Record<CollectionName, Record<string, unknown>>> = {
   notificationDeletions: { since: NOW, attempts: 1 },
 };
 
-/** The person in every collection but the tombstone's, which never holds an ID. Their task names someone else. */
+/** The person in every collection but those that never hold an ID. Their task names someone else. */
 async function seedEverywhere(userId: string, note: string) {
   for (const name of NAMES) {
-    if (ON_ERASE[name] === "the tombstone") continue;
+    if (ON_ERASE[name] === "the tombstone" || ON_ERASE[name] === "holds no user ID") continue;
     const collection = collectionsByName[name] as { insertOne(d: Record<string, unknown>): Promise<unknown> } | undefined;
     if (!collection) throw new Error(`~/test/fake-db has no collection for "${name}": add it to collectionsByName there`);
     await collection.insertOne({
@@ -229,8 +231,13 @@ describe("POST /api/webhooks/clerk, user.deleted: all of the account's EisenQ da
     // person in every one that may hold an ID.
     expect(Object.keys(ON_ERASE).sort()).toEqual([...NAMES].sort());
     expect(Object.keys(collectionsByName).sort()).toEqual([...NAMES].sort());
-    // Only the tombstone keeps anything after Socle confirms, and it holds no ID.
-    expect(NAMES.filter((n) => ON_ERASE[n] !== "erase").sort()).toEqual(["accountDeletions", "notificationDeletions"]);
+    // Only the tombstone and the backstop's erasure times keep anything after
+    // Socle confirms, and neither holds an ID.
+    expect(NAMES.filter((n) => ON_ERASE[n] !== "erase").sort()).toEqual([
+      "accountDeletions",
+      "backstopErasures",
+      "notificationDeletions",
+    ]);
 
     // ~/server/db opens every collection by its name in `collections`, and
     // nothing else opens one, so no collection is outside that list.

@@ -4,6 +4,8 @@ import { isErased, tombstoneId } from "~/server/account-erasure";
 import { runDigests } from "~/server/notification-digest";
 import {
   accountChecksCollection,
+  accountDeletionsCollection,
+  backstopErasuresCollection,
   collectionsByName,
   notificationStatesCollection,
   resetFakeDb,
@@ -23,6 +25,8 @@ const testEnv = vi.hoisted(() => ({
   SOCLE_API_KEY: "k" as string | undefined,
   // Keys the tombstones.
   SETTINGS_ENCRYPTION_KEY: "0".repeat(64),
+  // The backstop may erase: on here, except where a test turns it off.
+  ACCOUNT_BACKSTOP_ERASE: "1" as string | undefined,
 }));
 
 vi.mock("~/server/db", () => import("~/test/fake-db"));
@@ -76,6 +80,7 @@ const run = (now: Date, extra: Partial<Parameters<typeof runDigests>[0]> = {}) =
 
 beforeEach(async () => {
   resetFakeDb();
+  testEnv.ACCOUNT_BACKSTOP_ERASE = "1";
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T0);
   clerkWithout();
@@ -272,5 +277,89 @@ describe("the missed-event backstop", () => {
     await task(TASKS_ONLY);
     expect(await run(at(0), { elapsed: () => 49_800 })).not.toHaveProperty("accounts");
     expect(asked()).toEqual([]);
+  });
+});
+
+describe("the backstop's limits across runs, and its switch", () => {
+  it("holds every erasure once more than 3 accounts are marked: 40 IDs Clerk doesn't know are all kept", async () => {
+    // IDs from another Clerk instance, say: none of them is in EisenQ's Clerk.
+    const foreign = Array.from({ length: 40 }, (_, i) => `user_2foreignForeign0${String(i).padStart(3, "0")}`);
+    for (const id of foreign) await task(id);
+    clerkWithout(...foreign);
+
+    // Every 15 minutes for 2 days, then a week on, when each is asked again.
+    for (let minutes = 0; minutes <= 2 * DAYS; minutes += 15) await run(at(minutes));
+    await run(at(8 * DAYS));
+    await run(at(8 * DAYS + 15));
+
+    for (const id of foreign) {
+      expect(await isErased(id)).toBe(false);
+      expect(await holding(id)).toBe(2);
+    }
+    expect(await accountDeletionsCollection.countDocuments({})).toBe(0);
+    expect(socle.calls).toEqual([]);
+    expect(await accountChecksCollection.countDocuments({ missingSince: { $exists: true } })).toBe(40);
+
+    // One warning a run, counts only.
+    const all = logs.join("\n");
+    expect(all).toContain('"event":"account_erasures_tripped","held":0,"marked":5,"erasedToday":0');
+    expect(all).toMatch(/"event":"account_erasures_tripped","held":5,"marked":40,"erasedToday":0/);
+    for (const id of foreign) expect(all).not.toContain(id);
+  });
+
+  it("holds them too once the backstop erased 3 in the last 24 hours, and erases when the oldest is a day old", async () => {
+    await task(TASKS_ONLY);
+    await accountChecksCollection.insertOne({ userId: TASKS_ONLY, checkedAt: at(-8 * DAYS), missingSince: at(-8 * DAYS) });
+    await accountChecksCollection.insertOne({ userId: OWNER, checkedAt: at(-1 * HOURS) });
+    for (const minutes of [-23 * HOURS, -2 * HOURS, -1 * HOURS]) await backstopErasuresCollection.insertOne({ at: at(minutes) });
+    clerkWithout(TASKS_ONLY);
+
+    expect(await run(at(0))).toMatchObject({ clerkMissing: { marked: 0, erased: 0, held: 1, tripped: true } });
+    expect(await isErased(TASKS_ONLY)).toBe(false);
+    expect(logs.join("\n")).toContain('"event":"account_erasures_tripped","held":1,"marked":1,"erasedToday":3');
+
+    // An hour on, the oldest of the three is more than 24 hours old.
+    expect(await run(at(1 * HOURS + 1))).toMatchObject({ clerkMissing: { erased: 1, held: 0, tripped: false } });
+    expect(await isErased(TASKS_ONLY)).toBe(true);
+    // The day's erasures, without the one that's past it. No ID in any of them.
+    expect(await backstopErasuresCollection.countDocuments({})).toBe(3);
+    expect(JSON.stringify(backstopErasuresCollection.docs)).not.toContain(TASKS_ONLY);
+  });
+
+  it("only marks and counts while ACCOUNT_BACKSTOP_ERASE isn't 1, and erases once it is", async () => {
+    testEnv.ACCOUNT_BACKSTOP_ERASE = undefined;
+    await task(TASKS_ONLY);
+    clerkWithout(TASKS_ONLY);
+
+    expect(await run(at(0))).toMatchObject({ clerkMissing: { marked: 1, erased: 0 } });
+    // 24 hours on, and when it's asked again a week on: confirmed, and kept.
+    await run(at(24 * HOURS));
+    expect(await isErased(TASKS_ONLY)).toBe(false);
+    expect(await run(at(7 * DAYS))).toMatchObject({ clerkMissing: { marked: 0, erased: 0, held: 1 } });
+    expect(await isErased(TASKS_ONLY)).toBe(false);
+    expect(await holding(TASKS_ONLY)).toBe(2);
+    expect(socle.calls).toEqual([]);
+    const all = logs.join("\n");
+    expect(all).toContain('"event":"account_erasures_off","held":0,"marked":1');
+    expect(all).toContain('"event":"account_erasures_off","held":1,"marked":1');
+    expect(all).not.toContain(TASKS_ONLY);
+
+    // Ops has compared the IDs, and switches it on.
+    testEnv.ACCOUNT_BACKSTOP_ERASE = "1";
+    expect(await run(at(7 * DAYS + 15))).toMatchObject({ clerkMissing: { erased: 1 } });
+    expect(await holding(TASKS_ONLY)).toBe(0);
+  });
+
+  it("while erasures are held, a confirmed 404 waits for its weekly look-up, so everyone else is still reached", async () => {
+    testEnv.ACCOUNT_BACKSTOP_ERASE = undefined;
+    const gone = [1, 2, 3, 4, 5].map((n) => `user_2heldHeldHeldHeld0000${n}`);
+    for (const id of gone) {
+      await task(id);
+      await accountChecksCollection.insertOne({ userId: id, checkedAt: at(-25 * HOURS), missingSince: at(-25 * HOURS) });
+    }
+    await task(TASKS_ONLY);
+    clerkWithout(...gone);
+    await run(at(0));
+    expect(asked().sort()).toEqual([OWNER, TASKS_ONLY].sort());
   });
 });
