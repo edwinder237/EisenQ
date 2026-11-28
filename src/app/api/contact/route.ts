@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { email, message, "cf-turnstile-response": turnstileToken } = parseResult.data;
+    const { "cf-turnstile-response": turnstileToken } = parseResult.data;
 
     // Verify Turnstile token
     const ip = request.headers.get("cf-connecting-ip") ??
@@ -37,26 +37,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Here you would typically:
-    // 1. Store the message in a database
-    // 2. Send an email notification
-    // 3. Integrate with a support system
-
-    // For now, we'll just log it (replace with actual implementation)
-    console.log("Contact form submission:", { email, message: message.substring(0, 100) + "..." });
-
-    // You could add email sending here using a service like:
-    // - Resend
-    // - SendGrid
-    // - AWS SES
-    // - Postmark
+    // What happens to a message (sent, stored, or the form removed) is Marc's
+    // call (edwinder237/socle#103). Until then it is checked and dropped: the
+    // sender's address and words are never logged.
 
     return NextResponse.json(
       { success: true, message: "Message received successfully" },
       { status: 200 }
     );
   } catch (error) {
-    console.error("Contact form error:", error);
+    // The error's name only: a JSON parse error quotes the start of the body.
+    console.error("Contact form error:", error instanceof Error ? error.name : "unknown");
     return NextResponse.json(
       { error: "Failed to process message" },
       { status: 500 }
