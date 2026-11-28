@@ -45,8 +45,11 @@ only to Socle, from its server; it never calls Socle's delivery services.
 | `off` | No bell, no Settings tab, no Remind me. |
 | `mock` | Everything runs in the browser on the dashboard's data, with state in `localStorage`. For development and demos without a database. The bell shows the reminders only: no notices, and nothing reaches Socle. |
 
-- **Build-wide:** `NEXT_PUBLIC_NOTIFICATIONS_MODE=live|off|mock`. Leave it unset for live.
-- **One page load:** add `?notifications=mock` (or `off` / `live`) to the URL. It isn't remembered. Earlier builds did remember it, so the app now clears that old saved choice.
+- **Build-wide:** `NEXT_PUBLIC_NOTIFICATIONS_MODE=live|off|mock`. Leave it unset for live. `mock`
+  works only on `pnpm dev`; a deployed build treats it as live.
+- **One page load, on `pnpm dev` only:** add `?notifications=mock` (or `off` / `live`) to the URL.
+  It isn't remembered. A deployed app ignores it. Earlier builds did remember it, so the app now
+  clears that old saved choice.
 
 ## Files
 
