@@ -290,6 +290,10 @@ export async function loadDeriveInputs(
             nextDueDate: 1,
             lastCompletedDate: 1,
             reminderLead: 1,
+            intervalDays: 1,
+            daysOfWeek: 1,
+            dueTime: 1,
+            season: 1,
           },
         },
       )
@@ -339,6 +343,10 @@ export async function loadDeriveInputs(
     title: m.title,
     nextDueDate: m.nextDueDate,
     ...(m.lastCompletedDate ? { lastCompletedDate: m.lastCompletedDate } : {}),
+    intervalDays: m.intervalDays,
+    ...(m.daysOfWeek?.length ? { daysOfWeek: m.daysOfWeek } : {}),
+    ...(m.dueTime ? { dueTime: m.dueTime } : {}),
+    ...(m.season ? { season: m.season } : {}),
   }));
   const itemLeads: Record<string, ReminderLead | null> = {};
   for (const m of maintenanceDocs)
