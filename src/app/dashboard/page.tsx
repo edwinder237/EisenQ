@@ -804,7 +804,7 @@ export default function HomePage() {
       });
       if (!res.ok) throw new Error(String(res.status));
       const updated = await res.json() as Task;
-      setTasks(prev => prev.map(t => t._id === updated._id ? updated : t));
+      setTasks(prev => prev.map(t => t._id === updated._id ? { ...t, ...updated } : t));
       toast.success(`${task.title} · ${format(start, "EEE h:mm a")}`);
     } catch {
       if (before) setTasks(prev => prev.map(t => t._id === before._id ? before : t));
@@ -887,7 +887,7 @@ export default function HomePage() {
         if (response.ok) {
           const updatedTask = await response.json() as Task;
           setTasks(prev => prev.map(task =>
-            task._id === updatedTask._id ? updatedTask : task
+            task._id === updatedTask._id ? { ...task, ...updatedTask } : task
           ));
           toast.success("Task updated successfully!");
         } else {
@@ -964,15 +964,15 @@ export default function HomePage() {
 
       if (response.ok) {
         const updatedTask = await response.json() as Task;
+        // Merge, don't replace: the list carries fields the PUT answer lacks
+        // (subtask counts, assistant run), and the card reads them.
         setTasks(prev => prev.map(task =>
-          task._id === updatedTask._id ? updatedTask : task
+          task._id === updatedTask._id ? { ...task, ...updatedTask } : task
         ));
-        // Update the form to reflect the new date
-        setCalendarTaskForm(prev => ({
-          ...prev,
-          date: tomorrow
-        }));
-        toast.success("Task moved to tomorrow!");
+        // The move is done: close, so the updated card is what's on screen.
+        closeCalendarTaskModal();
+        toast.success(`Moved to ${format(tomorrow, "EEE, MMM d")}`);
+        void fetchTasks();
       } else {
         toast.error("Failed to move task");
       }
