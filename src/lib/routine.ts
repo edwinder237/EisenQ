@@ -1,8 +1,12 @@
 // Date logic for the routine card: which past occurrences were missed, and how
 // to say how often something repeats. Dates are local "YYYY-MM-DD" strings.
 
+import { inSeason, type MaintenanceSeason } from "~/lib/maintenance-schedule";
+
 export interface RoutineItemLike {
   frequency: "daily" | "weekly";
+  /** Only active between these "MM-DD" days each year; quiet (never due or missed) outside. */
+  season?: MaintenanceSeason;
   daysOfWeek?: number[];
   completedDates: string[];
   carryOver?: boolean;
@@ -36,7 +40,9 @@ export function carriesOver(item: Pick<RoutineItemLike, "frequency" | "carryOver
   return item.carryOver ?? item.frequency === "weekly";
 }
 
-function isScheduledOn(item: RoutineItemLike, ymd: string): boolean {
+/** Whether the item comes up on this day: its weekdays, inside its season. */
+export function isScheduledOn(item: Pick<RoutineItemLike, "frequency" | "daysOfWeek" | "season">, ymd: string): boolean {
+  if (!inSeason(ymd, item.season)) return false;
   if (item.frequency === "daily") return true;
   return item.daysOfWeek?.includes(parseYmd(ymd).getDay()) ?? false;
 }

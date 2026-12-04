@@ -311,6 +311,7 @@ export async function loadDeriveInputs(
             carryOver: 1,
             caughtUpThrough: 1,
             createdAt: 1,
+            season: 1,
           },
         },
       )
@@ -364,6 +365,7 @@ export async function loadDeriveInputs(
         completedDates: c.completedDates ?? [],
         ...(c.carryOver !== undefined ? { carryOver: c.carryOver } : {}),
         ...(c.caughtUpThrough ? { caughtUpThrough: c.caughtUpThrough } : {}),
+        ...(c.season ? { season: c.season } : {}),
         // missedDates() reads the creation day in the runtime's zone, and the
         // server runs in UTC: a local noon on the person's creation day keeps
         // it the same day.

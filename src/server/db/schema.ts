@@ -143,6 +143,11 @@ export interface ChecklistItem {
   carryOver?: boolean;
   caughtUpThrough?: string;    // "YYYY-MM-DD": misses on or before this day are resolved
   checklists?: RoutineChecklistRef[]; // copied fresh onto a run each time the item comes up
+  // Optional (~/lib/maintenance-schedule.ts): hours on the day, and a yearly
+  // season outside which the item is quiet (not shown, never missed).
+  startTime?: string;           // "HH:mm" local
+  dueTime?: string;             // "HH:mm" local: due by
+  season?: { start: string; end: string }; // "MM-DD" inclusive
   sortOrder: number;
   userId: string;
   createdAt: Date;

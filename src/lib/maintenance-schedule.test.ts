@@ -95,3 +95,17 @@ describe("labels", () => {
     expect(hoursLabel({ startTime: "09:00", dueTime: "12:30" })).toBe("9:00 AM – 12:30 PM");
   });
 });
+
+describe("routine items with a season", () => {
+  it("are scheduled only on their weekdays inside the season", async () => {
+    const { isScheduledOn, missedDates } = await import("./routine");
+    const car = { frequency: "weekly" as const, daysOfWeek: [1, 3], season: { start: "04-01", end: "12-01" } };
+    expect(isScheduledOn(car, "2026-11-30")).toBe(true); // Monday, in season
+    expect(isScheduledOn(car, "2026-12-07")).toBe(false); // Monday, off-season
+    expect(isScheduledOn(car, "2026-11-24")).toBe(false); // Tuesday
+    // Off-season Mondays and Wednesdays are never counted as missed.
+    const missed = missedDates({ ...car, completedDates: [], createdAt: "2026-11-01T12:00:00" }, "2026-12-10");
+    expect(missed.every((d) => d <= "2026-12-01")).toBe(true);
+    expect(missed).toContain("2026-11-30");
+  });
+});

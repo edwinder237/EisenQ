@@ -10,6 +10,16 @@ import { archiveDismissedRuns } from "~/server/routine-runs";
 
 const checklistRefsSchema = z.array(z.object({ sourceId: z.string().min(1).max(200), name: z.string().max(500) })).max(10);
 
+const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:mm");
+const md = z.string().regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "Day must be MM-DD");
+// Optional hours and season; null on update clears. See ~/lib/maintenance-schedule.ts.
+const timeFields = {
+  startTime: hm.nullable().optional(),
+  dueTime: hm.nullable().optional(),
+  season: z.object({ start: md, end: md }).refine((s) => s.start !== s.end, "Season start and end must differ").nullable().optional(),
+};
+const TIME_KEYS = ["startTime", "dueTime", "season"] as const;
+
 const createChecklistSchema = z.object({
   title: z.string().min(1, "Title is required").max(200, "Title too long"),
   description: z.string().max(2000, "Description too long").optional(),
@@ -17,6 +27,7 @@ const createChecklistSchema = z.object({
   daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
   carryOver: z.boolean().optional(),
   checklists: checklistRefsSchema.optional(),
+  ...timeFields,
 });
 
 const updateChecklistSchema = z.object({
@@ -31,6 +42,7 @@ const updateChecklistSchema = z.object({
   caughtUpThrough: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   completedDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
   checklists: checklistRefsSchema.optional(),
+  ...timeFields,
 });
 
 const toggleCompletionSchema = z.object({
@@ -92,6 +104,9 @@ export async function POST(request: NextRequest) {
       completedDates: [],
       carryOver: body.carryOver,
       checklists: body.checklists?.length ? body.checklists : undefined,
+      ...(body.startTime ? { startTime: body.startTime } : {}),
+      ...(body.dueTime ? { dueTime: body.dueTime } : {}),
+      ...(body.season ? { season: body.season } : {}),
       sortOrder: count,
       userId,
       createdAt: new Date(),
@@ -126,7 +141,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const { _id, daysOfWeek, description, caughtUpThrough, ...restUpdateData } = parseResult.data;
+    const { _id, daysOfWeek, description, caughtUpThrough, startTime, dueTime, season, ...restUpdateData } = parseResult.data;
 
     if (!ObjectId.isValid(_id)) {
       return NextResponse.json({ error: "Invalid checklist item ID format" }, { status: 400 });
@@ -155,6 +170,13 @@ export async function PUT(request: NextRequest) {
 
     if (caughtUpThrough === null) unset.caughtUpThrough = "" as const;
     else if (caughtUpThrough !== undefined) updateOperation.$set.caughtUpThrough = caughtUpThrough;
+
+    // Hours and season: a value sets, null clears, absent leaves alone.
+    const given = { startTime, dueTime, season };
+    for (const key of TIME_KEYS) {
+      if (given[key] === null) unset[key] = "" as const;
+      else if (given[key] !== undefined) updateOperation.$set[key] = given[key];
+    }
 
     if (Object.keys(unset).length > 0) {
       updateOperation.$unset = unset;

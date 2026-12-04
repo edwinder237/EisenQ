@@ -9,6 +9,7 @@ import { NOT_CONFIGURED, icalFeedStatus, keyChange, secretLabel, statusAfter, ty
 import { AiConnectorsPanel, DEFAULT_MCP_CONFIG, browserTimeZone, mcpConfigEqual, mcpConfigFrom, type McpConfigDraft } from "~/components/AiConnectorsPanel";
 import { DelegateQuadrant } from "~/components/DelegateQuadrant";
 import { useConfirm } from "~/components/ConfirmDialog";
+import { HoursSeasonFields, hoursInvalid as hoursWindowInvalid } from "~/components/HoursSeasonFields";
 import { SocleBell } from "~/vendor/socle-bell";
 import { BELL_APPEARANCE, BELL_LABELS, BELL_MARK_DONE_TYPES } from "~/components/notifications-bell-theme";
 import { bellFooterText } from "~/lib/notifications/footer";
@@ -20,6 +21,7 @@ import { REMINDER_LEAD_LABELS, type NotificationPreferences, type NotificationTa
 import { PlanningGrid } from "~/components/PlanningGrid";
 import type { AssistantRunView } from "~/lib/delegate-prototype";
 import { hasWeekdays, hoursLabel, nextOccurrence, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
+import { isScheduledOn } from "~/lib/routine";
 import { carriesOver, intervalLabel, missedDates, missedLabel, relativeDayLabel, weeklyLabel } from "~/lib/routine";
 
 // The Delegate quadrant with hand-offs: Assistant hand-offs are real (Claude
@@ -232,6 +234,10 @@ interface ChecklistItem {
   carryOver?: boolean;
   caughtUpThrough?: string;
   checklists?: RoutineChecklistRef[];
+  // Optional hours and season; see ~/lib/maintenance-schedule.ts
+  startTime?: string;
+  dueTime?: string;
+  season?: MaintenanceSeason;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -328,7 +334,6 @@ function maintenanceScheduleParts(m: Pick<MaintenanceItem, "intervalDays" | "day
     m.season ? seasonLabel(m.season) : "",
   ].filter(Boolean);
 }
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 const WEATHER_CODE_MAP: Record<number, { label: string; icon: string }> = {
   0: { label: "Clear sky", icon: "sun" },
@@ -733,6 +738,9 @@ export default function HomePage() {
     daysOfWeek: [] as number[],
     carryOver: null as boolean | null, // null = the default for its frequency
     checklists: [] as RoutineChecklistRef[],
+    startTime: "",
+    dueTime: "",
+    season: null as MaintenanceSeason | null,
   });
   // Inline "put it on the schedule" panel under a routine row. Keyed by kind:itemId:date.
   const [routineSchedule, setRoutineSchedule] = useState<(RoutineRef & { title: string; taskId?: string; value: string }) | null>(null);
@@ -1699,10 +1707,8 @@ export default function HomePage() {
   const todayStr = format(new Date(), "yyyy-MM-dd");
   const todayDayOfWeek = new Date().getDay();
 
-  const isChecklistItemVisibleToday = (item: ChecklistItem) => {
-    if (item.frequency === "daily") return true;
-    return item.daysOfWeek?.includes(todayDayOfWeek) ?? false;
-  };
+  // Its weekdays, inside its season (off-season items stay quiet).
+  const isChecklistItemVisibleToday = (item: ChecklistItem) => isScheduledOn(item, todayStr);
 
   const isChecklistItemCompletedToday = (item: ChecklistItem) => {
     return item.completedDates.includes(todayStr);
@@ -1957,7 +1963,7 @@ export default function HomePage() {
   };
 
   const resetChecklistForm = () => {
-    setChecklistFormData({ title: "", description: "", frequency: "daily", daysOfWeek: [], carryOver: null, checklists: [] });
+    setChecklistFormData({ title: "", description: "", frequency: "daily", daysOfWeek: [], carryOver: null, checklists: [], startTime: "", dueTime: "", season: null });
     setEditingChecklistItem(null);
     setShowChecklistForm(false);
   };
@@ -2004,6 +2010,9 @@ export default function HomePage() {
           daysOfWeek: checklistFormData.frequency === "weekly" ? checklistFormData.daysOfWeek : undefined,
           carryOver: checklistFormData.carryOver ?? undefined,
           checklists: checklistFormData.checklists,
+          ...(checklistFormData.startTime ? { startTime: checklistFormData.startTime } : {}),
+          ...(checklistFormData.dueTime ? { dueTime: checklistFormData.dueTime } : {}),
+          ...(checklistFormData.season ? { season: checklistFormData.season } : {}),
         }),
       });
       if (response.ok) {
@@ -2035,6 +2044,9 @@ export default function HomePage() {
           daysOfWeek: checklistFormData.frequency === "weekly" ? checklistFormData.daysOfWeek : null,
           ...(checklistFormData.carryOver !== null ? { carryOver: checklistFormData.carryOver } : {}),
           checklists: checklistFormData.checklists,
+          startTime: checklistFormData.startTime || null,
+          dueTime: checklistFormData.dueTime || null,
+          season: checklistFormData.season,
         }),
       });
       if (response.ok) {
@@ -2074,6 +2086,9 @@ export default function HomePage() {
       daysOfWeek: item.daysOfWeek ?? [],
       carryOver: item.carryOver ?? null,
       checklists: item.checklists ?? [],
+      startTime: item.startTime ?? "",
+      dueTime: item.dueTime ?? "",
+      season: item.season ?? null,
     });
     setShowChecklistForm(true);
   };
@@ -5299,14 +5314,17 @@ export default function HomePage() {
                             <div className={ROW_BODY}>
                             <span className={ROW_TITLE} style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{item.title}</span>
                             {item.description && renderDescriptionInfo(item.title, item.description)}
-                            {cadence && chip(`↻ ${cadence}`)}
+                            {!done && (item.dueTime ?? item.startTime) && (pastDueTime({ intervalDays: 1, nextDueDate: todayStr, dueTime: item.dueTime }, todayStr, format(new Date(), "HH:mm"))
+                              ? chip(`Missed ${hoursLabel({ dueTime: item.dueTime }).replace("by ", "")}`, "late")
+                              : chip(hoursLabel(item)))}
+                            {cadence && chip(`↻ ${cadence}`, undefined, item.season ? `Active ${seasonLabel(item.season)}` : undefined)}
                             {recentMisses > 0 && (
                               <span className="text-[10.5px] shrink-0 whitespace-nowrap" style={{ color: "var(--muted4)" }} title="Days missed in the last week">
                                 {7 - recentMisses}/7
                               </span>
                             )}
                             {runChip(ref)}
-                            {!done && scheduleControl(ref, item.title)}
+                            {!done && scheduleControl(ref, item.title, item.startTime ?? item.dueTime)}
                             </div>
                           </div>
                           {schedulerPanel(ref)}
@@ -5883,6 +5901,11 @@ export default function HomePage() {
                       ))}
                     </div>
                   )}
+                  <HoursSeasonFields
+                    value={checklistFormData}
+                    onChange={(v) => setChecklistFormData((p) => ({ ...p, startTime: v.startTime, dueTime: v.dueTime, season: v.season }))}
+                    quietNote="Hidden outside these dates: not on your routine, never counted as missed."
+                  />
                   {renderRoutineChecklistPicker(checklistFormData.checklists, (next) => setChecklistFormData((p) => ({ ...p, checklists: next })))}
                   {(() => {
                     const on = carriesOver({ frequency: checklistFormData.frequency, carryOver: checklistFormData.carryOver ?? undefined });
@@ -5900,7 +5923,7 @@ export default function HomePage() {
                     );
                   })()}
                   <div className="flex gap-2.5 mt-1">
-                    <button onClick={editingChecklistItem ? handleUpdateChecklistItem : handleAddChecklistItem} disabled={!checklistFormData.title.trim() || checklistLoading}
+                    <button onClick={editingChecklistItem ? handleUpdateChecklistItem : handleAddChecklistItem} disabled={!checklistFormData.title.trim() || checklistLoading || hoursWindowInvalid(checklistFormData)}
                       className="cta text-[13px] font-semibold rounded-[10px] disabled:opacity-50" style={{ padding: "9px 20px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>{checklistLoading ? "Saving…" : editingChecklistItem ? "Update" : "Add item"}</button>
                     <button onClick={resetChecklistForm} className="text-[13px]" style={{ padding: "9px 16px", color: "var(--accent)" }}>Cancel</button>
                   </div>
@@ -5923,7 +5946,7 @@ export default function HomePage() {
             const isPreset = INTERVAL_PRESETS.some((p) => p.days === maintenanceFormData.intervalDays);
             const weekly = maintenanceFormData.daysOfWeek.length > 0;
             const pill = (on: boolean) => ({ padding: "6px 12px", fontWeight: on ? 600 : 400, color: on ? "var(--btn-fg)" : "var(--ink3)", background: on ? "var(--pill-active)" : "var(--chip)" }) as const;
-            const hoursInvalid = !!maintenanceFormData.startTime && !!maintenanceFormData.dueTime && maintenanceFormData.startTime >= maintenanceFormData.dueTime;
+            const hoursInvalid = hoursWindowInvalid(maintenanceFormData);
             // When weekdays or a season move the first due date, say where it lands.
             const firstDue = (weekly || maintenanceFormData.season)
               ? nextOccurrence(maintenanceFormData.nextDueDate || todayStr, { ...maintenanceFormData, season: maintenanceFormData.season ?? undefined })
@@ -5931,24 +5954,6 @@ export default function HomePage() {
             const firstDueHint = firstDue && firstDue !== (maintenanceFormData.nextDueDate || todayStr)
               ? `Next due ${format(parseYmd(firstDue), "EEE, MMM d")}, the first day that fits.`
               : null;
-            const selectStyle = { ...field, padding: "6px 8px" } as const;
-            const monthDay = (which: "start" | "end") => {
-              const md = maintenanceFormData.season?.[which] ?? "01-01";
-              const [mm, dd] = md.split("-").map(Number);
-              const set = (m: number, d: number) => setMaintenanceFormData((p) => p.season
-                ? { ...p, season: { ...p.season, [which]: `${String(m).padStart(2, "0")}-${String(Math.min(d, new Date(2024, m, 0).getDate())).padStart(2, "0")}` } }
-                : p);
-              return (
-                <span className="inline-flex gap-1">
-                  <select aria-label={`Season ${which} month`} value={mm} onChange={(e) => set(Number(e.target.value), dd ?? 1)} className="text-[13px] rounded-[9px] outline-none" style={selectStyle}>
-                    {MONTHS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}
-                  </select>
-                  <select aria-label={`Season ${which} day`} value={dd} onChange={(e) => set(mm ?? 1, Number(e.target.value))} className="text-[13px] rounded-[9px] outline-none" style={selectStyle}>
-                    {Array.from({ length: new Date(2024, mm ?? 1, 0).getDate() }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                </span>
-              );
-            };
             const form = (editing: MaintenanceItem | null) => (
               <div className="rounded-[12px]" style={{ padding: "16px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
                 <div className="mb-3.5">
@@ -5990,42 +5995,11 @@ export default function HomePage() {
                     </div>
                   )}
                 </div>
-                <div className="mb-3.5">
-                  {label("Hours · optional")}
-                  <div className="flex flex-wrap items-center gap-2 text-[12.5px]" style={{ color: "var(--ink3)" }}>
-                    <span>From</span>
-                    <input type="time" value={maintenanceFormData.startTime} aria-label="From"
-                      onChange={(e) => setMaintenanceFormData((p) => ({ ...p, startTime: e.target.value }))}
-                      className="text-[13px] rounded-[9px] outline-none" style={{ ...field, padding: "6px 9px" }} />
-                    <span>due by</span>
-                    <input type="time" value={maintenanceFormData.dueTime} aria-label="Due by"
-                      onChange={(e) => setMaintenanceFormData((p) => ({ ...p, dueTime: e.target.value }))}
-                      className="text-[13px] rounded-[9px] outline-none" style={{ ...field, padding: "6px 9px" }} />
-                    {(maintenanceFormData.startTime || maintenanceFormData.dueTime) && (
-                      <button onClick={() => setMaintenanceFormData((p) => ({ ...p, startTime: "", dueTime: "" }))} className="text-[12px]" style={{ color: "var(--muted)" }}>Clear</button>
-                    )}
-                  </div>
-                  {hoursInvalid && <div className="text-[11.5px] mt-1" style={{ color: "var(--tag-fg)" }}>The window has to end after it starts.</div>}
-                </div>
-                <div className="mb-3.5">
-                  {label("Season · optional")}
-                  {maintenanceFormData.season ? (
-                    <div className="flex flex-wrap items-center gap-2 text-[12.5px]" style={{ color: "var(--ink3)" }}>
-                      <span>Active</span>
-                      {monthDay("start")}
-                      <span>→</span>
-                      {monthDay("end")}
-                      <span>every year</span>
-                      <button onClick={() => setMaintenanceFormData((p) => ({ ...p, season: null }))} className="text-[12px]" style={{ color: "var(--muted)" }}>Remove</button>
-                    </div>
-                  ) : (
-                    <button onClick={() => setMaintenanceFormData((p) => ({ ...p, season: { start: "04-01", end: "12-01" } }))}
-                      className="text-[12.5px] rounded-[8px]" style={pill(false)}>+ Only part of the year</button>
-                  )}
-                  {maintenanceFormData.season && (
-                    <div className="text-[11.5px] mt-1" style={{ color: "var(--muted)" }}>Quiet outside these dates: no due dates, reminders or late flags.</div>
-                  )}
-                </div>
+                <HoursSeasonFields
+                  value={maintenanceFormData}
+                  onChange={(v) => setMaintenanceFormData((p) => ({ ...p, startTime: v.startTime, dueTime: v.dueTime, season: v.season }))}
+                  quietNote="Quiet outside these dates: no due dates, reminders or late flags."
+                />
                 <div className="mb-3.5">
                   {label("Next due")}
                   <input type="date" value={maintenanceFormData.nextDueDate} onChange={(e) => setMaintenanceFormData((p) => ({ ...p, nextDueDate: e.target.value }))}
