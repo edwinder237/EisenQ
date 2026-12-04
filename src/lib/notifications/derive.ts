@@ -13,6 +13,7 @@ import {
   type ReminderLead,
 } from "./types";
 import { addDaysYmd, atWallTime, minutesIn, weekdayOfYmd, ymdIn } from "./zone";
+import { effectiveDueDate, formatTime, type MaintenanceSeason } from "~/lib/maintenance-schedule";
 
 export interface DeriveTask {
   _id: string;
@@ -32,6 +33,11 @@ export interface DeriveMaintenance {
   /** Local "YYYY-MM-DD". */
   nextDueDate: string;
   lastCompletedDate?: string;
+  /** Optional schedule detail; see ~/lib/maintenance-schedule.ts. */
+  intervalDays?: number;
+  daysOfWeek?: number[];
+  dueTime?: string;
+  season?: MaintenanceSeason;
 }
 
 export interface DeriveMissedRoutine {
@@ -141,11 +147,28 @@ export function deriveNotifications(input: DeriveInput): AppNotification[] {
       if (m.lastCompletedDate === today) continue;
       const lead = input.itemLeads?.[`maintenance:${m._id}`] ?? prefs.defaultLead;
       if (lead === "off") continue;
-      const until = dayDiff(today, m.nextDueDate);
-      const due = startOf(m.nextDueDate, tz);
-      if (until < 0) {
+      // Off-season items are quiet; weekday items roll past a missed day.
+      const dueDate = effectiveDueDate({ intervalDays: 1, ...m }, today);
+      const until = dayDiff(today, dueDate);
+      const due = startOf(dueDate, tz);
+      const by = m.dueTime ? ` by ${formatTime(m.dueTime)}` : "";
+      const [dh, dm] = (m.dueTime ?? "24:00").split(":").map(Number);
+      const missedTime = until === 0 && minutesIn(now, tz) > (dh ?? 24) * 60 + (dm ?? 0);
+      if (missedTime) {
         out.push(base({
-          id: `maintenance_overdue:${m._id}:${m.nextDueDate}`,
+          id: `maintenance_overdue:${m._id}:${dueDate}`,
+          kind: "maintenance_overdue",
+          group: "needs",
+          subject: m.title,
+          text: `{subject} was due by ${formatTime(m.dueTime!)}`,
+          meta: `Maintenance · today`,
+          target: { type: "maintenance", id: m._id },
+          createdAt: atWallTime(dueDate, dh ?? 0, dm ?? 0, tz).toISOString(),
+          tone: "schedule",
+        }));
+      } else if (until < 0) {
+        out.push(base({
+          id: `maintenance_overdue:${m._id}:${dueDate}`,
           kind: "maintenance_overdue",
           group: "needs",
           subject: m.title,
@@ -157,11 +180,11 @@ export function deriveNotifications(input: DeriveInput): AppNotification[] {
         }));
       } else if (until <= REMINDER_LEAD_DAYS[lead]) {
         out.push(base({
-          id: `maintenance_upcoming:${m._id}:${m.nextDueDate}`,
+          id: `maintenance_upcoming:${m._id}:${dueDate}`,
           kind: "maintenance_upcoming",
           group: "needs",
           subject: m.title,
-          text: until === 0 ? "{subject} is due today" : until === 1 ? "{subject} is due tomorrow" : `{subject} is due in ${until} days`,
+          text: until === 0 ? `{subject} is due today${by}` : until === 1 ? `{subject} is due tomorrow${by}` : `{subject} is due in ${until} days`,
           meta: `Maintenance · ${shortDate(due, tz)}`,
           target: { type: "maintenance", id: m._id },
           // Appears on the morning the heads-up starts.

@@ -9,6 +9,7 @@ import { NOT_CONFIGURED, icalFeedStatus, keyChange, secretLabel, statusAfter, ty
 import { AiConnectorsPanel, DEFAULT_MCP_CONFIG, browserTimeZone, mcpConfigEqual, mcpConfigFrom, type McpConfigDraft } from "~/components/AiConnectorsPanel";
 import { DelegateQuadrant } from "~/components/DelegateQuadrant";
 import { useConfirm } from "~/components/ConfirmDialog";
+import { HoursSeasonFields, hoursInvalid as hoursWindowInvalid } from "~/components/HoursSeasonFields";
 import { SocleBell } from "~/vendor/socle-bell";
 import { BELL_APPEARANCE, BELL_LABELS, BELL_MARK_DONE_TYPES } from "~/components/notifications-bell-theme";
 import { bellFooterText } from "~/lib/notifications/footer";
@@ -19,6 +20,8 @@ import type { DeriveInput } from "~/lib/notifications/derive";
 import { REMINDER_LEAD_LABELS, type NotificationPreferences, type NotificationTarget } from "~/lib/notifications/types";
 import { PlanningGrid } from "~/components/PlanningGrid";
 import type { AssistantRunView } from "~/lib/delegate-prototype";
+import { hasWeekdays, hoursLabel, nextOccurrence, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
+import { isScheduledOn } from "~/lib/routine";
 import { carriesOver, intervalLabel, missedDates, missedLabel, relativeDayLabel, weeklyLabel } from "~/lib/routine";
 
 // The Delegate quadrant with hand-offs: Assistant hand-offs are real (Claude
@@ -231,6 +234,10 @@ interface ChecklistItem {
   carryOver?: boolean;
   caughtUpThrough?: string;
   checklists?: RoutineChecklistRef[];
+  // Optional hours and season; see ~/lib/maintenance-schedule.ts
+  startTime?: string;
+  dueTime?: string;
+  season?: MaintenanceSeason;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -244,6 +251,11 @@ interface MaintenanceItem {
   lastCompletedDate?: string;
   nextDueDate: string;
   checklists?: RoutineChecklistRef[];
+  // Optional schedule detail; see ~/lib/maintenance-schedule.ts
+  daysOfWeek?: number[];
+  startTime?: string;
+  dueTime?: string;
+  season?: MaintenanceSeason;
 }
 
 // A Myndlist checklist attached to a routine item; a fresh copy goes onto each run.
@@ -281,6 +293,47 @@ const INTERVAL_PRESETS = [
 ] as const;
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+// The maintenance editor's fields. Empty strings / [] / null mean "not set".
+interface MaintenanceForm {
+  title: string;
+  description: string;
+  intervalDays: number;
+  nextDueDate: string;
+  checklists: RoutineChecklistRef[];
+  daysOfWeek: number[];   // [] = every intervalDays
+  startTime: string;      // "" = no window start
+  dueTime: string;        // "" = any time that day
+  season: MaintenanceSeason | null;
+}
+const EMPTY_MAINTENANCE_FORM: MaintenanceForm = {
+  title: "", description: "", intervalDays: 90, nextDueDate: "", checklists: [],
+  daysOfWeek: [], startTime: "", dueTime: "", season: null,
+};
+function maintenanceFormFrom(m: MaintenanceItem): MaintenanceForm {
+  return {
+    title: m.title, description: m.description ?? "", intervalDays: m.intervalDays, nextDueDate: m.nextDueDate,
+    checklists: m.checklists ?? [], daysOfWeek: m.daysOfWeek ?? [], startTime: m.startTime ?? "",
+    dueTime: m.dueTime ?? "", season: m.season ?? null,
+  };
+}
+/** The schedule fields as the API takes them; null clears on update. */
+function maintenanceScheduleBody(f: MaintenanceForm) {
+  return {
+    daysOfWeek: f.daysOfWeek.length ? f.daysOfWeek : null,
+    startTime: f.startTime || null,
+    dueTime: f.dueTime || null,
+    season: f.season,
+  };
+}
+/** "↻ Mon & Wed · by 12:30 PM · Apr 1 → Dec 1" style summary pieces. */
+function maintenanceScheduleParts(m: Pick<MaintenanceItem, "intervalDays" | "daysOfWeek" | "startTime" | "dueTime" | "season">): string[] {
+  return [
+    hasWeekdays(m) ? weekdaysLabel(m.daysOfWeek!) : intervalLabel(m.intervalDays),
+    hoursLabel(m),
+    m.season ? seasonLabel(m.season) : "",
+  ].filter(Boolean);
+}
 
 const WEATHER_CODE_MAP: Record<number, { label: string; icon: string }> = {
   0: { label: "Clear sky", icon: "sun" },
@@ -649,7 +702,7 @@ export default function HomePage() {
   const [maintenanceItems, setMaintenanceItems] = useState<MaintenanceItem[]>([]);
   const [showMaintenanceForm, setShowMaintenanceForm] = useState(false);
   const [editingMaintenanceItem, setEditingMaintenanceItem] = useState<MaintenanceItem | null>(null);
-  const [maintenanceFormData, setMaintenanceFormData] = useState({ title: "", description: "", intervalDays: 90, nextDueDate: "", checklists: [] as RoutineChecklistRef[] });
+  const [maintenanceFormData, setMaintenanceFormData] = useState<MaintenanceForm>(EMPTY_MAINTENANCE_FORM);
 
   // ===== Notifications =====
   // Live by default (NEXT_PUBLIC_NOTIFICATIONS_MODE can turn it off). Read
@@ -685,6 +738,9 @@ export default function HomePage() {
     daysOfWeek: [] as number[],
     carryOver: null as boolean | null, // null = the default for its frequency
     checklists: [] as RoutineChecklistRef[],
+    startTime: "",
+    dueTime: "",
+    season: null as MaintenanceSeason | null,
   });
   // Inline "put it on the schedule" panel under a routine row. Keyed by kind:itemId:date.
   const [routineSchedule, setRoutineSchedule] = useState<(RoutineRef & { title: string; taskId?: string; value: string }) | null>(null);
@@ -1651,10 +1707,8 @@ export default function HomePage() {
   const todayStr = format(new Date(), "yyyy-MM-dd");
   const todayDayOfWeek = new Date().getDay();
 
-  const isChecklistItemVisibleToday = (item: ChecklistItem) => {
-    if (item.frequency === "daily") return true;
-    return item.daysOfWeek?.includes(todayDayOfWeek) ?? false;
-  };
+  // Its weekdays, inside its season (off-season items stay quiet).
+  const isChecklistItemVisibleToday = (item: ChecklistItem) => isScheduledOn(item, todayStr);
 
   const isChecklistItemCompletedToday = (item: ChecklistItem) => {
     return item.completedDates.includes(todayStr);
@@ -1849,13 +1903,14 @@ export default function HomePage() {
     return format(d, "yyyy-MM-dd'T'HH:mm");
   };
 
-  const openRoutineScheduler = (ref: RoutineRef, title: string) => {
+  // `at` ("HH:mm"): the item's own time, e.g. a maintenance window's start.
+  const openRoutineScheduler = (ref: RoutineRef, title: string, at?: string) => {
     const existing = linkedRoutineTask(ref.kind, ref.itemId, ref.date);
     setRoutineSchedule({
       ...ref,
       title,
       taskId: existing?._id,
-      value: existing?.dueDate ? format(new Date(existing.dueDate), "yyyy-MM-dd'T'HH:mm") : nextHourLocal(),
+      value: existing?.dueDate ? format(new Date(existing.dueDate), "yyyy-MM-dd'T'HH:mm") : at ? `${ref.date}T${at}` : nextHourLocal(),
     });
   };
 
@@ -1908,7 +1963,7 @@ export default function HomePage() {
   };
 
   const resetChecklistForm = () => {
-    setChecklistFormData({ title: "", description: "", frequency: "daily", daysOfWeek: [], carryOver: null, checklists: [] });
+    setChecklistFormData({ title: "", description: "", frequency: "daily", daysOfWeek: [], carryOver: null, checklists: [], startTime: "", dueTime: "", season: null });
     setEditingChecklistItem(null);
     setShowChecklistForm(false);
   };
@@ -1955,6 +2010,9 @@ export default function HomePage() {
           daysOfWeek: checklistFormData.frequency === "weekly" ? checklistFormData.daysOfWeek : undefined,
           carryOver: checklistFormData.carryOver ?? undefined,
           checklists: checklistFormData.checklists,
+          ...(checklistFormData.startTime ? { startTime: checklistFormData.startTime } : {}),
+          ...(checklistFormData.dueTime ? { dueTime: checklistFormData.dueTime } : {}),
+          ...(checklistFormData.season ? { season: checklistFormData.season } : {}),
         }),
       });
       if (response.ok) {
@@ -1986,6 +2044,9 @@ export default function HomePage() {
           daysOfWeek: checklistFormData.frequency === "weekly" ? checklistFormData.daysOfWeek : null,
           ...(checklistFormData.carryOver !== null ? { carryOver: checklistFormData.carryOver } : {}),
           checklists: checklistFormData.checklists,
+          startTime: checklistFormData.startTime || null,
+          dueTime: checklistFormData.dueTime || null,
+          season: checklistFormData.season,
         }),
       });
       if (response.ok) {
@@ -2025,6 +2086,9 @@ export default function HomePage() {
       daysOfWeek: item.daysOfWeek ?? [],
       carryOver: item.carryOver ?? null,
       checklists: item.checklists ?? [],
+      startTime: item.startTime ?? "",
+      dueTime: item.dueTime ?? "",
+      season: item.season ?? null,
     });
     setShowChecklistForm(true);
   };
@@ -2032,28 +2096,30 @@ export default function HomePage() {
   // Maintenance item functions
   const fetchMaintenanceItems = async () => {
     try {
-      const res = await fetch("/api/maintenance");
+      // ?today lets the server roll weekday / seasonal items to the occurrence that applies now.
+      const res = await fetch(`/api/maintenance?today=${format(new Date(), "yyyy-MM-dd")}`);
       if (res.ok) setMaintenanceItems(await res.json() as MaintenanceItem[]);
     } catch { /* silently fail */ }
   };
 
   const handleAddMaintenanceItem = async () => {
     if (!maintenanceFormData.title.trim()) return;
-    const nextDue = maintenanceFormData.nextDueDate || (() => {
+    // Empty: one interval from today, or the first weekday occurrence from today.
+    const nextDue = maintenanceFormData.nextDueDate || (hasWeekdays(maintenanceFormData) ? todayStr : (() => {
       const d = new Date();
       d.setDate(d.getDate() + maintenanceFormData.intervalDays);
-      return d.toISOString().slice(0, 10);
-    })();
+      return format(d, "yyyy-MM-dd");
+    })());
     try {
       const res = await fetch("/api/maintenance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: maintenanceFormData.title.trim(), description: maintenanceFormData.description.trim() || undefined, intervalDays: maintenanceFormData.intervalDays, nextDueDate: nextDue, checklists: maintenanceFormData.checklists }),
+        body: JSON.stringify({ title: maintenanceFormData.title.trim(), description: maintenanceFormData.description.trim() || undefined, intervalDays: maintenanceFormData.intervalDays, nextDueDate: nextDue, checklists: maintenanceFormData.checklists, ...maintenanceScheduleBody(maintenanceFormData) }),
       });
       if (res.ok) {
         await fetchMaintenanceItems();
         if (maintenanceFormData.checklists.length) void ensureRoutineRuns();
-        setMaintenanceFormData({ title: "", description: "", intervalDays: 90, nextDueDate: "", checklists: [] as RoutineChecklistRef[] });
+        setMaintenanceFormData(EMPTY_MAINTENANCE_FORM);
         setShowMaintenanceForm(false);
       }
     } catch { /* silently fail */ }
@@ -2071,13 +2137,14 @@ export default function HomePage() {
           description: maintenanceFormData.description.trim() || null,
           intervalDays: maintenanceFormData.intervalDays,
           checklists: maintenanceFormData.checklists,
+          ...maintenanceScheduleBody(maintenanceFormData),
           ...(maintenanceFormData.nextDueDate ? { nextDueDate: maintenanceFormData.nextDueDate } : {}),
         }),
       });
       if (res.ok) {
         await fetchMaintenanceItems();
         if (maintenanceFormData.checklists.length) void ensureRoutineRuns();
-        setMaintenanceFormData({ title: "", description: "", intervalDays: 90, nextDueDate: "", checklists: [] as RoutineChecklistRef[] });
+        setMaintenanceFormData(EMPTY_MAINTENANCE_FORM);
         setEditingMaintenanceItem(null);
         setShowMaintenanceForm(false);
       }
@@ -2111,7 +2178,7 @@ export default function HomePage() {
   };
 
   const resetMaintenanceForm = () => {
-    setMaintenanceFormData({ title: "", description: "", intervalDays: 90, nextDueDate: "", checklists: [] as RoutineChecklistRef[] });
+    setMaintenanceFormData(EMPTY_MAINTENANCE_FORM);
     setEditingMaintenanceItem(null);
     setShowMaintenanceForm(false);
   };
@@ -3692,7 +3759,7 @@ export default function HomePage() {
       setRoutineDrawerOpen(true);
       if (m) {
         setEditingMaintenanceItem(m);
-        setMaintenanceFormData({ title: m.title, description: m.description ?? "", intervalDays: m.intervalDays, nextDueDate: m.nextDueDate, checklists: m.checklists ?? [] });
+        setMaintenanceFormData(maintenanceFormFrom(m));
         setShowMaintenanceForm(true);
       }
     } else if (target.type === "routine") {
@@ -5142,12 +5209,12 @@ export default function HomePage() {
                     </span>
                   );
                   // Scheduled time if it's on the schedule, else a calendar button on hover.
-                  const scheduleControl = (ref: RoutineRef, title: string) => {
+                  const scheduleControl = (ref: RoutineRef, title: string, at?: string) => {
                     const linked = linkedRoutineTask(ref.kind, ref.itemId, ref.date);
                     if (linked?.dueDate && linked.status !== "completed") {
                       const due = new Date(linked.dueDate);
                       return (
-                        <button onClick={() => openRoutineScheduler(ref, title)} title="On your schedule — click to move it"
+                        <button onClick={() => openRoutineScheduler(ref, title, at)} title="On your schedule — click to move it"
                           className="flex items-center gap-1 text-[10px] px-[7px] py-px rounded-[5px] shrink-0 whitespace-nowrap"
                           style={{ color: "var(--accent)", background: "var(--chip)" }}>
                           <CalendarClock className="w-[11px] h-[11px]" />
@@ -5156,7 +5223,7 @@ export default function HomePage() {
                       );
                     }
                     return (
-                      <button onClick={() => openRoutineScheduler(ref, title)} title="Put it on your schedule"
+                      <button onClick={() => openRoutineScheduler(ref, title, at)} title="Put it on your schedule"
                         className="shrink-0 p-0.5 rounded opacity-50 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                         style={{ color: "var(--muted2)" }}>
                         <CalendarPlus className="w-[13px] h-[13px]" />
@@ -5247,14 +5314,17 @@ export default function HomePage() {
                             <div className={ROW_BODY}>
                             <span className={ROW_TITLE} style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{item.title}</span>
                             {item.description && renderDescriptionInfo(item.title, item.description)}
-                            {cadence && chip(`↻ ${cadence}`)}
+                            {!done && (item.dueTime ?? item.startTime) && (pastDueTime({ intervalDays: 1, nextDueDate: todayStr, dueTime: item.dueTime }, todayStr, format(new Date(), "HH:mm"))
+                              ? chip(`Missed ${hoursLabel({ dueTime: item.dueTime }).replace("by ", "")}`, "late")
+                              : chip(hoursLabel(item)))}
+                            {cadence && chip(`↻ ${cadence}`, undefined, item.season ? `Active ${seasonLabel(item.season)}` : undefined)}
                             {recentMisses > 0 && (
                               <span className="text-[10.5px] shrink-0 whitespace-nowrap" style={{ color: "var(--muted4)" }} title="Days missed in the last week">
                                 {7 - recentMisses}/7
                               </span>
                             )}
                             {runChip(ref)}
-                            {!done && scheduleControl(ref, item.title)}
+                            {!done && scheduleControl(ref, item.title, item.startTime ?? item.dueTime)}
                             </div>
                           </div>
                           {schedulerPanel(ref)}
@@ -5275,10 +5345,12 @@ export default function HomePage() {
                             {m.description && renderDescriptionInfo(m.title, m.description)}
                             {!done && (late
                               ? chip(`Late${maintenanceDaysLate(m) > 1 ? ` ${maintenanceDaysLate(m)}d` : ""}`, "late")
-                              : chip("Due today"))}
-                            {chip(`↻ ${intervalLabel(m.intervalDays)}`, "muted", m.lastCompletedDate ? `Last done ${m.lastCompletedDate}` : undefined)}
+                              : pastDueTime(m, todayStr, format(new Date(), "HH:mm"))
+                                ? chip(`Missed ${hoursLabel({ dueTime: m.dueTime }).replace("by ", "")}`, "late")
+                                : chip(m.dueTime || m.startTime ? `Today ${hoursLabel(m)}` : "Due today"))}
+                            {chip(`↻ ${hasWeekdays(m) ? weekdaysLabel(m.daysOfWeek!) : intervalLabel(m.intervalDays)}`, "muted", [m.season ? `Active ${seasonLabel(m.season)}` : "", m.lastCompletedDate ? `Last done ${m.lastCompletedDate}` : ""].filter(Boolean).join(" · ") || undefined)}
                             {runChip(ref)}
-                            {!done && scheduleControl(ref, m.title)}
+                            {!done && scheduleControl(ref, m.title, m.startTime ?? m.dueTime)}
                             </div>
                           </div>
                           {schedulerPanel(ref)}
@@ -5829,6 +5901,11 @@ export default function HomePage() {
                       ))}
                     </div>
                   )}
+                  <HoursSeasonFields
+                    value={checklistFormData}
+                    onChange={(v) => setChecklistFormData((p) => ({ ...p, startTime: v.startTime, dueTime: v.dueTime, season: v.season }))}
+                    quietNote="Hidden outside these dates: not on your routine, never counted as missed."
+                  />
                   {renderRoutineChecklistPicker(checklistFormData.checklists, (next) => setChecklistFormData((p) => ({ ...p, checklists: next })))}
                   {(() => {
                     const on = carriesOver({ frequency: checklistFormData.frequency, carryOver: checklistFormData.carryOver ?? undefined });
@@ -5846,7 +5923,7 @@ export default function HomePage() {
                     );
                   })()}
                   <div className="flex gap-2.5 mt-1">
-                    <button onClick={editingChecklistItem ? handleUpdateChecklistItem : handleAddChecklistItem} disabled={!checklistFormData.title.trim() || checklistLoading}
+                    <button onClick={editingChecklistItem ? handleUpdateChecklistItem : handleAddChecklistItem} disabled={!checklistFormData.title.trim() || checklistLoading || hoursWindowInvalid(checklistFormData)}
                       className="cta text-[13px] font-semibold rounded-[10px] disabled:opacity-50" style={{ padding: "9px 20px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>{checklistLoading ? "Saving…" : editingChecklistItem ? "Update" : "Add item"}</button>
                     <button onClick={resetChecklistForm} className="text-[13px]" style={{ padding: "9px 16px", color: "var(--accent)" }}>Cancel</button>
                   </div>
@@ -5867,6 +5944,16 @@ export default function HomePage() {
             );
             const field = { padding: "10px 13px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" } as const;
             const isPreset = INTERVAL_PRESETS.some((p) => p.days === maintenanceFormData.intervalDays);
+            const weekly = maintenanceFormData.daysOfWeek.length > 0;
+            const pill = (on: boolean) => ({ padding: "6px 12px", fontWeight: on ? 600 : 400, color: on ? "var(--btn-fg)" : "var(--ink3)", background: on ? "var(--pill-active)" : "var(--chip)" }) as const;
+            const hoursInvalid = hoursWindowInvalid(maintenanceFormData);
+            // When weekdays or a season move the first due date, say where it lands.
+            const firstDue = (weekly || maintenanceFormData.season)
+              ? nextOccurrence(maintenanceFormData.nextDueDate || todayStr, { ...maintenanceFormData, season: maintenanceFormData.season ?? undefined })
+              : null;
+            const firstDueHint = firstDue && firstDue !== (maintenanceFormData.nextDueDate || todayStr)
+              ? `Next due ${format(parseYmd(firstDue), "EEE, MMM d")}, the first day that fits.`
+              : null;
             const form = (editing: MaintenanceItem | null) => (
               <div className="rounded-[12px]" style={{ padding: "16px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
                 <div className="mb-3.5">
@@ -5879,23 +5966,48 @@ export default function HomePage() {
                 <div className="mb-3.5">
                   {label("Repeats")}
                   <div className="flex flex-wrap gap-1.5">
-                    {INTERVAL_PRESETS.map((p) => (
-                      <button key={p.label} onClick={() => setMaintenanceFormData((f) => ({ ...f, intervalDays: p.days }))}
-                        className="text-[12.5px] rounded-[8px]" style={{ padding: "6px 12px", fontWeight: maintenanceFormData.intervalDays === p.days ? 600 : 400, color: maintenanceFormData.intervalDays === p.days ? "var(--btn-fg)" : "var(--ink3)", background: maintenanceFormData.intervalDays === p.days ? "var(--pill-active)" : "var(--chip)" }}>{p.label}</button>
-                    ))}
-                    {!isPreset && (
-                      <span className="text-[12.5px] rounded-[8px]" style={{ padding: "6px 12px", fontWeight: 600, color: "var(--btn-fg)", background: "var(--pill-active)" }}>{intervalLabel(maintenanceFormData.intervalDays)}</span>
+                    {INTERVAL_PRESETS.map((p) => {
+                      const on = !weekly && maintenanceFormData.intervalDays === p.days;
+                      return (
+                        <button key={p.label} onClick={() => setMaintenanceFormData((f) => ({ ...f, intervalDays: p.days, daysOfWeek: [] }))}
+                          className="text-[12.5px] rounded-[8px]" style={pill(on)}>{p.label}</button>
+                      );
+                    })}
+                    {!weekly && !isPreset && (
+                      <span className="text-[12.5px] rounded-[8px]" style={pill(true)}>{intervalLabel(maintenanceFormData.intervalDays)}</span>
                     )}
+                    <button onClick={() => setMaintenanceFormData((f) => ({ ...f, daysOfWeek: f.daysOfWeek.length ? f.daysOfWeek : [1] }))}
+                      className="text-[12.5px] rounded-[8px]" style={pill(weekly)}>On weekdays</button>
                   </div>
+                  {weekly && (
+                    <div className="flex flex-wrap gap-1 mt-2" role="group" aria-label="Weekdays">
+                      {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+                        const on = maintenanceFormData.daysOfWeek.includes(d);
+                        return (
+                          <button key={d} aria-pressed={on}
+                            onClick={() => setMaintenanceFormData((f) => {
+                              const next = on ? f.daysOfWeek.filter((x) => x !== d) : [...f.daysOfWeek, d];
+                              return next.length ? { ...f, daysOfWeek: next } : f; // keep at least one day
+                            })}
+                            className="text-[12px] rounded-[8px] w-[42px]" style={{ ...pill(on), padding: "6px 0" }}>{DAY_LABELS[d]}</button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
+                <HoursSeasonFields
+                  value={maintenanceFormData}
+                  onChange={(v) => setMaintenanceFormData((p) => ({ ...p, startTime: v.startTime, dueTime: v.dueTime, season: v.season }))}
+                  quietNote="Quiet outside these dates: no due dates, reminders or late flags."
+                />
                 <div className="mb-3.5">
                   {label("Next due")}
                   <input type="date" value={maintenanceFormData.nextDueDate} onChange={(e) => setMaintenanceFormData((p) => ({ ...p, nextDueDate: e.target.value }))}
                     className="w-full text-[13.5px] rounded-[10px] outline-none" style={field} />
                   <div className="text-[11.5px] mt-1" style={{ color: "var(--muted)" }}>
-                    {editing?.lastCompletedDate
+                    {firstDueHint ?? (editing?.lastCompletedDate
                       ? `Last done ${format(parseYmd(editing.lastCompletedDate), "MMM d, yyyy")}. Marking it done moves this forward automatically.`
-                      : editing ? "Marking it done moves this forward automatically." : "Leave empty to start one interval from today."}
+                      : editing ? "Marking it done moves this forward automatically." : weekly ? "Leave empty to start on the next chosen weekday." : "Leave empty to start one interval from today.")}
                   </div>
                 </div>
                 {notifApi && (
@@ -5920,7 +6032,7 @@ export default function HomePage() {
                   {renderRoutineChecklistPicker(maintenanceFormData.checklists, (next) => setMaintenanceFormData((p) => ({ ...p, checklists: next })))}
                 </div>
                 <div className="flex items-center gap-2.5 mt-2">
-                  <button onClick={editing ? handleUpdateMaintenanceItem : handleAddMaintenanceItem} disabled={!maintenanceFormData.title.trim()}
+                  <button onClick={editing ? handleUpdateMaintenanceItem : handleAddMaintenanceItem} disabled={!maintenanceFormData.title.trim() || hoursInvalid}
                     className="cta text-[13px] font-semibold rounded-[10px] disabled:opacity-50" style={{ padding: "9px 20px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>{editing ? "Save" : "Add"}</button>
                   <button onClick={resetMaintenanceForm} className="text-[13px]" style={{ padding: "9px 12px", color: "var(--ink3)" }}>Cancel</button>
                   {editing && (
@@ -5939,25 +6051,27 @@ export default function HomePage() {
                   if (editingMaintenanceItem?._id === m._id && showMaintenanceForm) return <div key={m._id}>{form(m)}</div>;
                   const late = maintenanceDaysLate(m);
                   const doneToday = isMaintenanceDoneToday(m);
+                  const missedTime = late === 0 && pastDueTime(m, todayStr, format(new Date(), "HH:mm"));
                   const dueText = late > 0
                     ? `${late} day${late === 1 ? "" : "s"} late`
-                    : late === 0 ? "Due today" : `Due ${format(parseYmd(m.nextDueDate), "MMM d")}`;
+                    : missedTime ? `Missed ${hoursLabel({ dueTime: m.dueTime }).replace("by ", "")}`
+                    : late === 0 ? `Due today${m.dueTime || m.startTime ? ` ${hoursLabel(m)}` : ""}` : `Due ${format(parseYmd(m.nextDueDate), "EEE, MMM d")}`;
                   return (
                     <div key={m._id} className="hovrow flex items-center gap-3 rounded-[11px] cursor-pointer"
                       style={{ padding: "12px 14px", background: "var(--field)", border: "1px solid var(--field-bd)" }}
                       onClick={() => {
                         setEditingMaintenanceItem(m);
-                        setMaintenanceFormData({ title: m.title, description: m.description ?? "", intervalDays: m.intervalDays, nextDueDate: m.nextDueDate, checklists: m.checklists ?? [] });
+                        setMaintenanceFormData(maintenanceFormFrom(m));
                         setShowMaintenanceForm(true);
                       }}>
                       <span className={cn("qcheck", doneToday && "checked")}
-                        title={doneToday ? "Done today" : `Mark done — next due in ${intervalLabel(m.intervalDays).toLowerCase()}`}
+                        title={doneToday ? "Done today" : hasWeekdays(m) ? `Mark done — next due on the next ${weekdaysLabel(m.daysOfWeek!)}` : `Mark done — next due in ${intervalLabel(m.intervalDays).toLowerCase()}`}
                         onClick={(e) => { e.stopPropagation(); if (!doneToday) void handleMarkMaintenanceDone(m._id); }} />
                       <div className="flex-1 min-w-0">
                         <div className="text-[14px] truncate" style={{ color: doneToday ? "var(--strike)" : "var(--ink)", textDecoration: doneToday ? "line-through" : undefined }}>{m.title}</div>
                         <div className="text-[11.5px] mt-0.5" style={{ color: "var(--muted)" }}>
-                          {intervalLabel(m.intervalDays)} ·{" "}
-                          <span style={{ color: late > 0 && !doneToday ? "var(--tag-fg)" : undefined }}>{doneToday ? "Done today" : dueText}</span>
+                          {maintenanceScheduleParts(m).join(" · ")} ·{" "}
+                          <span style={{ color: (late > 0 || missedTime) && !doneToday ? "var(--tag-fg)" : undefined }}>{doneToday ? "Done today" : dueText}</span>
                         </div>
                       </div>
                       <ChevronRight className="w-[15px] h-[15px] shrink-0" style={{ color: "var(--muted3)" }} />

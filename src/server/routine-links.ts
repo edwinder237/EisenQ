@@ -2,6 +2,7 @@ import type { ObjectId } from "mongodb";
 import { checklistItemsCollection, maintenanceItemsCollection, tasksCollection } from "~/server/db";
 import type { MaintenanceItem, RoutineRef } from "~/server/db/schema";
 import { requiredStepsLeft } from "~/lib/checklist-steps";
+import { nextDueAfterDone } from "~/lib/maintenance-schedule";
 
 // A routine item put on the schedule becomes a task carrying a routineRef.
 // The two stay in step whichever side is ticked: completing the task marks the
@@ -9,7 +10,7 @@ import { requiredStepsLeft } from "~/lib/checklist-steps";
 // here go straight to the collections (not through the task service) so the
 // two directions can never call each other in a loop.
 
-/** Resets a maintenance item's timer: done today, next due one interval out. */
+/** Resets a maintenance item's timer: done today, next due per its schedule (interval, weekdays, season). */
 export async function markMaintenanceDone(
   userId: string,
   itemId: ObjectId,
@@ -19,12 +20,11 @@ export async function markMaintenanceDone(
   if (!item) return null;
 
   const todayStr = localToday ?? new Date().toISOString().slice(0, 10);
-  const nextDue = new Date(`${todayStr}T00:00:00Z`);
-  nextDue.setUTCDate(nextDue.getUTCDate() + item.intervalDays);
+  const nextDue = nextDueAfterDone(todayStr, item);
 
   const updated = await maintenanceItemsCollection.findOneAndUpdate(
     { _id: itemId, userId },
-    { $set: { lastCompletedDate: todayStr, nextDueDate: nextDue.toISOString().slice(0, 10), updatedAt: new Date() } },
+    { $set: { lastCompletedDate: todayStr, nextDueDate: nextDue, updatedAt: new Date() } },
     { returnDocument: "after" },
   );
   await setLinkedTasksDone(userId, "maintenance", itemId, null, true);

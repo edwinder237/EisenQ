@@ -154,3 +154,45 @@ describe("snoozeUntil and Not now, in the person's zone", () => {
     ).toBe("2026-03-08T13:00:00.000Z");
   });
 });
+
+describe("maintenance with weekdays, hours and a season", () => {
+  // Mondays and Wednesdays by 12:30, April 1 → December 1.
+  const car = {
+    _id: "car",
+    title: "Move the car",
+    intervalDays: 7,
+    daysOfWeek: [1, 3],
+    dueTime: "12:30",
+    season: { start: "04-01", end: "12-01" },
+  };
+  // Monday 2026-11-30 in Toronto.
+  const at = (hhmm: string) => new Date(`2026-11-30T${hhmm}:00-05:00`);
+
+  it("says the deadline on the day", () => {
+    const [n] = deriveNotifications(input({ now: at("10:00"), maintenance: [{ ...car, nextDueDate: "2026-11-30" }] }));
+    expect(n?.text).toBe("{subject} is due today by 12:30 PM");
+    expect(n?.kind).toBe("maintenance_upcoming");
+  });
+
+  it("flags it once the time has passed, the same day", () => {
+    const [n] = deriveNotifications(input({ now: at("12:45"), maintenance: [{ ...car, nextDueDate: "2026-11-30" }] }));
+    expect(n?.kind).toBe("maintenance_overdue");
+    expect(n?.text).toBe("{subject} was due by 12:30 PM");
+  });
+
+  it("is quiet off-season, even if the last one was missed", () => {
+    const out = deriveNotifications(input({
+      now: new Date("2026-12-10T15:00:00Z"),
+      maintenance: [{ ...car, nextDueDate: "2026-11-30" }],
+    }));
+    expect(out).toEqual([]);
+  });
+
+  it("a missed Monday becomes Wednesday's, not 2 days late", () => {
+    const [n] = deriveNotifications(input({
+      now: new Date("2026-11-25T15:00:00Z"), // Wednesday 10:00
+      maintenance: [{ ...car, nextDueDate: "2026-11-23" }],
+    }));
+    expect(n?.id).toBe("maintenance_upcoming:car:2026-11-25");
+  });
+});

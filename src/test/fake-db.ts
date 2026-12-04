@@ -295,6 +295,19 @@ export class FakeCollection<T extends Doc = Doc> {
     };
   }
 
+  /** No upsert; returns the document before or (returnDocument: "after") after the update. */
+  async findOneAndUpdate(
+    filter: Filter,
+    update: Update,
+    options: { returnDocument?: "before" | "after" } = {},
+  ): Promise<T | null> {
+    const doc = this.docs.find((d) => matches(d, filter));
+    if (!doc) return null;
+    const before = clone(doc);
+    applyUpdate(doc, update, false);
+    return options.returnDocument === "after" ? clone(doc) : before;
+  }
+
   async updateMany(filter: Filter, update: Update) {
     const hits = this.docs.filter((d) => matches(d, filter));
     for (const d of hits) applyUpdate(d, update, false);

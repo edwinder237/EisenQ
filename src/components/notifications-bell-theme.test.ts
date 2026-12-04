@@ -45,9 +45,9 @@ const FOOTER = "Daily email at 7:00 AM";
 
 const reminders: BellReminders = {
   list: async () => ({ items: ITEMS, unreadCount: 0 }),
-  act: async () => {},
-  markAllRead: async () => {},
-  clearFyi: async () => {},
+  act: async () => undefined,
+  markAllRead: async () => undefined,
+  clearFyi: async () => undefined,
 };
 
 function preview(state: { open: boolean; phone: boolean; items: BellItem[] | null; unavailable?: boolean; settings?: boolean }): string {
@@ -74,11 +74,11 @@ const STATES: Record<string, () => string> = {
         sessionUrl: null,
         reminders,
         refreshKey: 0,
-        onOpen: () => {},
-        onMarkDone: () => {},
+        onOpen: () => undefined,
+        onMarkDone: () => undefined,
         markDoneTypes: BELL_MARK_DONE_TYPES,
-        onOpenSettings: () => {},
-        onOpenChange: () => {},
+        onOpenSettings: () => undefined,
+        onOpenChange: () => undefined,
         footer: FOOTER,
         appearance: BELL_APPEARANCE,
         labels: BELL_LABELS,

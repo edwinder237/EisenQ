@@ -143,6 +143,11 @@ export interface ChecklistItem {
   carryOver?: boolean;
   caughtUpThrough?: string;    // "YYYY-MM-DD": misses on or before this day are resolved
   checklists?: RoutineChecklistRef[]; // copied fresh onto a run each time the item comes up
+  // Optional (~/lib/maintenance-schedule.ts): hours on the day, and a yearly
+  // season outside which the item is quiet (not shown, never missed).
+  startTime?: string;           // "HH:mm" local
+  dueTime?: string;             // "HH:mm" local: due by
+  season?: { start: string; end: string }; // "MM-DD" inclusive
   sortOrder: number;
   userId: string;
   createdAt: Date;
@@ -158,6 +163,12 @@ export interface MaintenanceItem {
   nextDueDate: string;          // ISO date "YYYY-MM-DD"
   checklists?: RoutineChecklistRef[]; // copied fresh onto a run each time the item comes due
   reminderLead?: ReminderLead;  // "Remind me" heads-up for notifications; unset = the default from preferences
+  // Optional schedule detail (~/lib/maintenance-schedule.ts). Unset = every
+  // intervalDays, any time of day, all year, exactly as before.
+  daysOfWeek?: number[];        // due on these weekdays (0 = Sun … 6 = Sat) instead of every intervalDays
+  startTime?: string;           // "HH:mm" local: the window opens
+  dueTime?: string;             // "HH:mm" local: due by
+  season?: { start: string; end: string }; // "MM-DD" inclusive, yearly; quiet outside it
   userId: string;
   createdAt: Date;
   updatedAt: Date;

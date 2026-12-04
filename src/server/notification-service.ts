@@ -290,6 +290,10 @@ export async function loadDeriveInputs(
             nextDueDate: 1,
             lastCompletedDate: 1,
             reminderLead: 1,
+            intervalDays: 1,
+            daysOfWeek: 1,
+            dueTime: 1,
+            season: 1,
           },
         },
       )
@@ -307,6 +311,7 @@ export async function loadDeriveInputs(
             carryOver: 1,
             caughtUpThrough: 1,
             createdAt: 1,
+            season: 1,
           },
         },
       )
@@ -339,6 +344,10 @@ export async function loadDeriveInputs(
     title: m.title,
     nextDueDate: m.nextDueDate,
     ...(m.lastCompletedDate ? { lastCompletedDate: m.lastCompletedDate } : {}),
+    intervalDays: m.intervalDays,
+    ...(m.daysOfWeek?.length ? { daysOfWeek: m.daysOfWeek } : {}),
+    ...(m.dueTime ? { dueTime: m.dueTime } : {}),
+    ...(m.season ? { season: m.season } : {}),
   }));
   const itemLeads: Record<string, ReminderLead | null> = {};
   for (const m of maintenanceDocs)
@@ -356,6 +365,7 @@ export async function loadDeriveInputs(
         completedDates: c.completedDates ?? [],
         ...(c.carryOver !== undefined ? { carryOver: c.carryOver } : {}),
         ...(c.caughtUpThrough ? { caughtUpThrough: c.caughtUpThrough } : {}),
+        ...(c.season ? { season: c.season } : {}),
         // missedDates() reads the creation day in the runtime's zone, and the
         // server runs in UTC: a local noon on the person's creation day keeps
         // it the same day.
