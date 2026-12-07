@@ -9,7 +9,7 @@ import { NOT_CONFIGURED, icalFeedStatus, keyChange, secretLabel, statusAfter, ty
 import { AiConnectorsPanel, DEFAULT_MCP_CONFIG, browserTimeZone, mcpConfigEqual, mcpConfigFrom, type McpConfigDraft } from "~/components/AiConnectorsPanel";
 import { DelegateQuadrant } from "~/components/DelegateQuadrant";
 import { useConfirm } from "~/components/ConfirmDialog";
-import { HoursSeasonFields, hoursInvalid as hoursWindowInvalid } from "~/components/HoursSeasonFields";
+import { FieldLabel, Segmented, SeasonPicker, Switch, TimeWindow, ToggleCard, hoursInvalid } from "~/components/SettingsControls";
 import { SocleBell } from "~/vendor/socle-bell";
 import { BELL_APPEARANCE, BELL_LABELS, BELL_MARK_DONE_TYPES } from "~/components/notifications-bell-theme";
 import { bellFooterText } from "~/lib/notifications/footer";
@@ -20,8 +20,8 @@ import type { DeriveInput } from "~/lib/notifications/derive";
 import { REMINDER_LEAD_LABELS, type NotificationPreferences, type NotificationTarget } from "~/lib/notifications/types";
 import { PlanningGrid } from "~/components/PlanningGrid";
 import type { AssistantRunView } from "~/lib/delegate-prototype";
-import { hasWeekdays, hoursLabel, nextOccurrence, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
-import { isScheduledOn } from "~/lib/routine";
+import { hasWeekdays, hoursLabel, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
+import { isScheduledOn, nextScheduledDay } from "~/lib/routine";
 import { carriesOver, intervalLabel, missedDates, missedLabel, relativeDayLabel, weeklyLabel } from "~/lib/routine";
 
 // The Delegate quadrant with hand-offs: Assistant hand-offs are real (Claude
@@ -293,6 +293,7 @@ const INTERVAL_PRESETS = [
 ] as const;
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const DAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 
 // The maintenance editor's fields. Empty strings / [] / null mean "not set".
 interface MaintenanceForm {
@@ -698,7 +699,9 @@ export default function HomePage() {
   const [checklistItems, setChecklistItems] = useState<ChecklistItem[]>([]);
   const [checklistLoading, setChecklistLoading] = useState(false);
   const [showChecklistForm, setShowChecklistForm] = useState(false);
-  const [checklistTab, setChecklistTab] = useState<"today" | "all" | "maintenance">("today");
+  const [checklistTab, setChecklistTab] = useState<"all" | "maintenance">("all");
+  // Routine list: arrows to reorder only while this is on.
+  const [routineReorder, setRoutineReorder] = useState(false);
   const [maintenanceItems, setMaintenanceItems] = useState<MaintenanceItem[]>([]);
   const [showMaintenanceForm, setShowMaintenanceForm] = useState(false);
   const [editingMaintenanceItem, setEditingMaintenanceItem] = useState<MaintenanceItem | null>(null);
@@ -804,7 +807,7 @@ export default function HomePage() {
       });
       if (!res.ok) throw new Error(String(res.status));
       const updated = await res.json() as Task;
-      setTasks(prev => prev.map(t => t._id === updated._id ? updated : t));
+      setTasks(prev => prev.map(t => t._id === updated._id ? { ...t, ...updated } : t));
       toast.success(`${task.title} · ${format(start, "EEE h:mm a")}`);
     } catch {
       if (before) setTasks(prev => prev.map(t => t._id === before._id ? before : t));
@@ -887,7 +890,7 @@ export default function HomePage() {
         if (response.ok) {
           const updatedTask = await response.json() as Task;
           setTasks(prev => prev.map(task =>
-            task._id === updatedTask._id ? updatedTask : task
+            task._id === updatedTask._id ? { ...task, ...updatedTask } : task
           ));
           toast.success("Task updated successfully!");
         } else {
@@ -964,15 +967,15 @@ export default function HomePage() {
 
       if (response.ok) {
         const updatedTask = await response.json() as Task;
+        // Merge, don't replace: the list carries fields the PUT answer lacks
+        // (subtask counts, assistant run), and the card reads them.
         setTasks(prev => prev.map(task =>
-          task._id === updatedTask._id ? updatedTask : task
+          task._id === updatedTask._id ? { ...task, ...updatedTask } : task
         ));
-        // Update the form to reflect the new date
-        setCalendarTaskForm(prev => ({
-          ...prev,
-          date: tomorrow
-        }));
-        toast.success("Task moved to tomorrow!");
+        // The move is done: close, so the updated card is what's on screen.
+        closeCalendarTaskModal();
+        toast.success(`Moved to ${format(tomorrow, "EEE, MMM d")}`);
+        void fetchTasks();
       } else {
         toast.error("Failed to move task");
       }
@@ -1705,7 +1708,6 @@ export default function HomePage() {
   };
 
   const todayStr = format(new Date(), "yyyy-MM-dd");
-  const todayDayOfWeek = new Date().getDay();
 
   // Its weekdays, inside its season (off-season items stay quiet).
   const isChecklistItemVisibleToday = (item: ChecklistItem) => isScheduledOn(item, todayStr);
@@ -3763,7 +3765,7 @@ export default function HomePage() {
         setShowMaintenanceForm(true);
       }
     } else if (target.type === "routine") {
-      setChecklistTab("today");
+      setChecklistTab("all");
       setRoutineDrawerOpen(true);
     }
   };
@@ -4148,10 +4150,10 @@ export default function HomePage() {
             <span style={{ fontFamily: "var(--font-serif)" }} className="text-[28px] font-medium leading-none">EisenQ</span>
             <span className="text-[12px] tracking-[0.14em] uppercase" style={{ color: "var(--muted)" }}>Decide &amp; Do</span>
           </div>
-          <div className="flex items-center gap-3 flex-1 md:flex-none justify-end">
+          <div className="flex flex-wrap items-center gap-3 flex-1 md:flex-none justify-end">
             <button
               onClick={() => { setSearchOpen(true); void fetchMyndlistTemplates(); }}
-              className="searchbar flex items-center gap-2 flex-1 md:flex-none md:w-[280px] px-4 py-[9px] rounded-[11px] text-left cursor-text"
+              className="searchbar flex items-center gap-2 flex-1 min-w-[200px] md:flex-none md:w-[280px] px-4 py-[9px] rounded-[11px] text-left cursor-text"
               style={{ background: "var(--drawer)", border: "1px solid var(--field-bd)" }}
             >
               <Search className="w-4 h-4" style={{ color: "var(--muted)" }} />
@@ -5827,261 +5829,320 @@ export default function HomePage() {
           style={{ background: "var(--drawer)", borderLeft: "1px solid var(--drawer-bd)", boxShadow: "-24px 0 60px -30px rgba(70,55,30,0.4)", animation: "drawerIn .28s cubic-bezier(.16,1,.3,1)" }}>
           <div className="flex items-start justify-between" style={{ padding: "24px 26px 0" }}>
             <div>
-              <div style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[24px]">Routines &amp; Maintenance</div>
-              <div className="text-[13px] mt-0.5" style={{ color: "var(--muted)" }}>Recurring items that reset on their own schedule.</div>
+              <div style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[24px]">Routines &amp; maintenance</div>
+              <div className="text-[13px] mt-0.5" style={{ color: "var(--muted)" }}>What repeats, and when.</div>
             </div>
             <button onClick={() => { setRoutineDrawerOpen(false); resetChecklistForm(); resetMaintenanceForm(); }} className="p-1 text-[20px]" style={{ color: "var(--muted)" }}>✕</button>
           </div>
-          <div className="flex gap-1.5" style={{ padding: "18px 26px 0" }}>
-            {(["today", "all", "maintenance"] as const).map((tab) => (
-              <button key={tab} onClick={() => setChecklistTab(tab)}
-                className="text-[13px] rounded-[9px] capitalize"
-                style={{ padding: "7px 15px", fontWeight: checklistTab === tab ? 600 : 400, color: checklistTab === tab ? "var(--btn-fg)" : "var(--accent)", background: checklistTab === tab ? "var(--pill-active)" : "var(--chip)" }}>
-                {tab}
+          {(() => {
+            // Settings for everything that repeats. A list per tab (rows: name +
+            // one-line schedule); tapping a row opens its editor full-width in
+            // the drawer. Ticking things off lives on the dashboard's card.
+            const routineEditing = showChecklistForm;
+            const maintEditing = showMaintenanceForm;
+            const card = { background: "var(--field)", border: "1px solid var(--line2)" } as const;
+            const input = { minHeight: 48, padding: "0 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" } as const;
+            const rowBtn = "w-full flex items-center gap-3 text-left hovrow";
+            const chevron = <ChevronRight className="w-[16px] h-[16px] shrink-0" style={{ color: "var(--muted4)" }} />;
+            const back = (label: string, onBack: () => void) => (
+              <button onClick={onBack} className="self-start flex items-center gap-1 text-[14px]" style={{ minHeight: 44, color: "var(--accent)" }}>
+                <ChevronLeft className="w-[16px] h-[16px]" /> {label}
               </button>
-            ))}
-          </div>
-
-          {checklistTab !== "maintenance" && (
-            <div style={{ padding: "14px 20px 4px" }} className="flex flex-col">
-              {(checklistTab === "all" ? checklistItems : todaysChecklistItems).length === 0 && (
-                <div className="text-[13.5px] px-2 py-3" style={{ color: "var(--muted)" }}>No routine items yet.</div>
-              )}
-              {(() => {
-                const visible = checklistTab === "all" ? checklistItems : todaysChecklistItems;
-                return visible.map((item, idx) => {
-                const done = isChecklistItemCompletedToday(item);
-                const badge = item.frequency === "daily" ? "daily" : (item.daysOfWeek?.length ? item.daysOfWeek.map((d) => DAY_LABELS[d]).join(", ") : "weekly");
-                const carries = carriesOver(item);
-                return (
-                  <div key={item._id} className="flex items-center gap-[10px] rounded-[10px]" style={{ padding: "10px 8px" }}>
-                    <span className="text-[11px] tabular-nums w-[16px] text-right shrink-0" style={{ color: "var(--muted4)" }}>{idx + 1}</span>
-                    <span className={cn("qcheck", done && "checked")} onClick={() => void handleToggleChecklistItem(item._id)} />
-                    <span className="flex-1 text-[14px]" style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{item.title}</span>
-                    <span className="text-[11px] rounded-[6px]" style={{ padding: "2px 9px", color: "var(--muted)", background: "var(--chip)" }}>{badge}</span>
-                    {carries && <span title="Carries over if missed" className="text-[11px]" style={{ color: "var(--muted4)" }}>↪</span>}
-                    <div className="flex flex-col shrink-0">
-                      <button onClick={() => void handleReorderChecklistItem(item, "up", visible)} disabled={idx === 0}
-                        title="Move up" className={cn("p-0 leading-none", idx === 0 ? "opacity-25" : "opacity-60 hover:opacity-100")} style={{ color: "var(--muted2)" }}>
-                        <ChevronUp className="w-[14px] h-[14px]" />
-                      </button>
-                      <button onClick={() => void handleReorderChecklistItem(item, "down", visible)} disabled={idx === visible.length - 1}
-                        title="Move down" className={cn("p-0 leading-none", idx === visible.length - 1 ? "opacity-25" : "opacity-60 hover:opacity-100")} style={{ color: "var(--muted2)" }}>
-                        <ChevronDown className="w-[14px] h-[14px]" />
-                      </button>
-                    </div>
-                    <button onClick={() => openChecklistItemForEdit(item)} style={{ color: "var(--muted2)" }} className="text-[13px] p-0.5"><Edit3 className="w-[15px] h-[15px]" /></button>
-                    <button onClick={() => void handleDeleteChecklistItem(item._id)} style={{ color: "var(--tag-fg)" }} className="p-0.5"><Trash2 className="w-[15px] h-[15px]" /></button>
-                  </div>
-                );
-                });
-              })()}
-              {showChecklistForm ? (
-                <div className="rounded-[14px] mt-2" style={{ margin: "8px 2px 20px", padding: "18px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
-                  <div style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[16px] mb-3">{editingChecklistItem ? "Edit routine item" : "New routine item"}</div>
-                  <input type="text" autoFocus placeholder="e.g. Drink water" value={checklistFormData.title}
-                    onChange={(e) => setChecklistFormData((p) => ({ ...p, title: e.target.value }))}
-                    onKeyDown={(e) => { if (e.key === "Enter" && checklistFormData.title.trim()) void (editingChecklistItem ? handleUpdateChecklistItem() : handleAddChecklistItem()); }}
-                    className="w-full text-[13.5px] rounded-[10px] outline-none mb-3" style={{ padding: "11px 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" }} />
-                  <div className="flex gap-2 mb-3">
-                    {(["daily", "weekly"] as const).map((f) => (
-                      <button key={f} onClick={() => setChecklistFormData((p) => ({ ...p, frequency: f, daysOfWeek: f === "daily" ? [] : p.daysOfWeek }))}
-                        className="text-[12.5px] rounded-[9px] capitalize" style={{ padding: "7px 16px", fontWeight: checklistFormData.frequency === f ? 600 : 400, color: checklistFormData.frequency === f ? "var(--btn-fg)" : "var(--accent)", background: checklistFormData.frequency === f ? "var(--pill-active)" : "var(--chip)" }}>{f}</button>
-                    ))}
-                  </div>
-                  <textarea placeholder="Description · optional — shown from the routine card" value={checklistFormData.description} rows={2}
-                    onChange={(e) => setChecklistFormData((p) => ({ ...p, description: e.target.value }))}
-                    className="w-full text-[13.5px] rounded-[10px] outline-none mb-3 resize-y" style={{ padding: "11px 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" }} />
-                  {checklistFormData.frequency === "weekly" && (
-                    <div className="flex gap-1.5 mb-3">
-                      {DAY_LABELS.map((label, i) => (
-                        <button key={label} onClick={() => setChecklistFormData((p) => ({ ...p, daysOfWeek: p.daysOfWeek.includes(i) ? p.daysOfWeek.filter((d) => d !== i) : [...p.daysOfWeek, i] }))}
-                          className="w-[30px] h-[30px] rounded-[8px] text-[12px] flex items-center justify-center"
-                          style={{ border: "1px solid var(--field-bd)", color: checklistFormData.daysOfWeek.includes(i) ? "var(--btn-fg)" : "var(--muted5)", background: checklistFormData.daysOfWeek.includes(i) ? "var(--pill-active)" : "transparent" }}>{label.charAt(0)}</button>
-                      ))}
-                    </div>
-                  )}
-                  <HoursSeasonFields
-                    value={checklistFormData}
-                    onChange={(v) => setChecklistFormData((p) => ({ ...p, startTime: v.startTime, dueTime: v.dueTime, season: v.season }))}
-                    quietNote="Hidden outside these dates: not on your routine, never counted as missed."
-                  />
-                  {renderRoutineChecklistPicker(checklistFormData.checklists, (next) => setChecklistFormData((p) => ({ ...p, checklists: next })))}
-                  {(() => {
-                    const on = carriesOver({ frequency: checklistFormData.frequency, carryOver: checklistFormData.carryOver ?? undefined });
-                    return (
-                      <label className="flex items-start gap-2.5 mb-3 cursor-pointer select-none">
-                        <input type="checkbox" checked={on} className="mt-[3px]" style={{ accentColor: "var(--pill-active)" }}
-                          onChange={(e) => setChecklistFormData((p) => ({ ...p, carryOver: e.target.checked }))} />
-                        <span className="text-[12.5px]" style={{ color: "var(--ink3)" }}>
-                          Carry over if missed
-                          <span className="block text-[11.5px]" style={{ color: "var(--muted)" }}>
-                            A missed day stays on your routine until you do it or let it go.
-                          </span>
-                        </span>
-                      </label>
-                    );
-                  })()}
-                  <div className="flex gap-2.5 mt-1">
-                    <button onClick={editingChecklistItem ? handleUpdateChecklistItem : handleAddChecklistItem} disabled={!checklistFormData.title.trim() || checklistLoading || hoursWindowInvalid(checklistFormData)}
-                      className="cta text-[13px] font-semibold rounded-[10px] disabled:opacity-50" style={{ padding: "9px 20px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>{checklistLoading ? "Saving…" : editingChecklistItem ? "Update" : "Add item"}</button>
-                    <button onClick={resetChecklistForm} className="text-[13px]" style={{ padding: "9px 16px", color: "var(--accent)" }}>Cancel</button>
-                  </div>
-                </div>
-              ) : (
-                <button onClick={() => setShowChecklistForm(true)} className="hovrow text-[13px] text-center rounded-[11px] mt-2" style={{ margin: "8px 2px 20px", padding: "11px", border: "1px dashed var(--check-bd)", color: "var(--muted5)" }}>+ Add a routine item</button>
-              )}
-            </div>
-          )}
-
-          {checklistTab === "maintenance" && (() => {
-            // One row per item, soonest due first. The row is the edit target;
-            // the circle marks it done. Delete lives inside the editor, so the
-            // list carries one action per row instead of three.
-            const sorted = [...maintenanceItems].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
-            const label = (t: string) => (
-              <div className="text-[11px] uppercase tracking-[0.08em] mb-1.5" style={{ color: "var(--muted)" }}>{t}</div>
             );
-            const field = { padding: "10px 13px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" } as const;
-            const isPreset = INTERVAL_PRESETS.some((p) => p.days === maintenanceFormData.intervalDays);
-            const weekly = maintenanceFormData.daysOfWeek.length > 0;
-            const pill = (on: boolean) => ({ padding: "6px 12px", fontWeight: on ? 600 : 400, color: on ? "var(--btn-fg)" : "var(--ink3)", background: on ? "var(--pill-active)" : "var(--chip)" }) as const;
-            const hoursInvalid = hoursWindowInvalid(maintenanceFormData);
-            // When weekdays or a season move the first due date, say where it lands.
-            const firstDue = (weekly || maintenanceFormData.season)
-              ? nextOccurrence(maintenanceFormData.nextDueDate || todayStr, { ...maintenanceFormData, season: maintenanceFormData.season ?? undefined })
-              : null;
-            const firstDueHint = firstDue && firstDue !== (maintenanceFormData.nextDueDate || todayStr)
-              ? `Next due ${format(parseYmd(firstDue), "EEE, MMM d")}, the first day that fits.`
-              : null;
-            const form = (editing: MaintenanceItem | null) => (
-              <div className="rounded-[12px]" style={{ padding: "16px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
-                <div className="mb-3.5">
-                  {label("Name")}
-                  <input type="text" autoFocus placeholder="e.g. Replace furnace filter" value={maintenanceFormData.title}
-                    onChange={(e) => setMaintenanceFormData((p) => ({ ...p, title: e.target.value }))}
-                    onKeyDown={(e) => { if (e.key === "Enter" && maintenanceFormData.title.trim()) void (editing ? handleUpdateMaintenanceItem() : handleAddMaintenanceItem()); if (e.key === "Escape") resetMaintenanceForm(); }}
-                    className="w-full text-[13.5px] rounded-[10px] outline-none" style={field} />
-                </div>
-                <div className="mb-3.5">
-                  {label("Repeats")}
-                  <div className="flex flex-wrap gap-1.5">
-                    {INTERVAL_PRESETS.map((p) => {
-                      const on = !weekly && maintenanceFormData.intervalDays === p.days;
-                      return (
-                        <button key={p.label} onClick={() => setMaintenanceFormData((f) => ({ ...f, intervalDays: p.days, daysOfWeek: [] }))}
-                          className="text-[12.5px] rounded-[8px]" style={pill(on)}>{p.label}</button>
-                      );
-                    })}
-                    {!weekly && !isPreset && (
-                      <span className="text-[12.5px] rounded-[8px]" style={pill(true)}>{intervalLabel(maintenanceFormData.intervalDays)}</span>
-                    )}
-                    <button onClick={() => setMaintenanceFormData((f) => ({ ...f, daysOfWeek: f.daysOfWeek.length ? f.daysOfWeek : [1] }))}
-                      className="text-[12.5px] rounded-[8px]" style={pill(weekly)}>On weekdays</button>
-                  </div>
-                  {weekly && (
-                    <div className="flex flex-wrap gap-1 mt-2" role="group" aria-label="Weekdays">
-                      {[1, 2, 3, 4, 5, 6, 0].map((d) => {
-                        const on = maintenanceFormData.daysOfWeek.includes(d);
-                        return (
-                          <button key={d} aria-pressed={on}
-                            onClick={() => setMaintenanceFormData((f) => {
-                              const next = on ? f.daysOfWeek.filter((x) => x !== d) : [...f.daysOfWeek, d];
-                              return next.length ? { ...f, daysOfWeek: next } : f; // keep at least one day
-                            })}
-                            className="text-[12px] rounded-[8px] w-[42px]" style={{ ...pill(on), padding: "6px 0" }}>{DAY_LABELS[d]}</button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-                <HoursSeasonFields
-                  value={maintenanceFormData}
-                  onChange={(v) => setMaintenanceFormData((p) => ({ ...p, startTime: v.startTime, dueTime: v.dueTime, season: v.season }))}
-                  quietNote="Quiet outside these dates: no due dates, reminders or late flags."
-                />
-                <div className="mb-3.5">
-                  {label("Next due")}
-                  <input type="date" value={maintenanceFormData.nextDueDate} onChange={(e) => setMaintenanceFormData((p) => ({ ...p, nextDueDate: e.target.value }))}
-                    className="w-full text-[13.5px] rounded-[10px] outline-none" style={field} />
-                  <div className="text-[11.5px] mt-1" style={{ color: "var(--muted)" }}>
-                    {firstDueHint ?? (editing?.lastCompletedDate
-                      ? `Last done ${format(parseYmd(editing.lastCompletedDate), "MMM d, yyyy")}. Marking it done moves this forward automatically.`
-                      : editing ? "Marking it done moves this forward automatically." : weekly ? "Leave empty to start on the next chosen weekday." : "Leave empty to start one interval from today.")}
-                  </div>
-                </div>
-                {notifApi && (
-                  <div className="mb-3.5">
-                    {label("Remind me")}
-                    {editing ? (
-                      <ReminderPicker api={notifApi} kind="maintenance" itemId={editing._id}
-                        defaultLabel={REMINDER_LEAD_LABELS[notifPrefs?.defaultLead ?? "2_days"]} />
-                    ) : (
-                      <div className="text-[12px]" style={{ color: "var(--muted)" }}>Uses your default heads-up. You can change it after adding.</div>
-                    )}
-                  </div>
-                )}
-                <div className="mb-3.5">
-                  {label("Notes · optional")}
-                  <textarea placeholder="Shown from the routine card" value={maintenanceFormData.description} rows={2}
-                    onChange={(e) => setMaintenanceFormData((p) => ({ ...p, description: e.target.value }))}
-                    className="w-full text-[13.5px] rounded-[10px] outline-none resize-y" style={field} />
-                </div>
-                <div className="mb-1">
-                  {label("Checklist · optional")}
-                  {renderRoutineChecklistPicker(maintenanceFormData.checklists, (next) => setMaintenanceFormData((p) => ({ ...p, checklists: next })))}
-                </div>
-                <div className="flex items-center gap-2.5 mt-2">
-                  <button onClick={editing ? handleUpdateMaintenanceItem : handleAddMaintenanceItem} disabled={!maintenanceFormData.title.trim() || hoursInvalid}
-                    className="cta text-[13px] font-semibold rounded-[10px] disabled:opacity-50" style={{ padding: "9px 20px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>{editing ? "Save" : "Add"}</button>
-                  <button onClick={resetMaintenanceForm} className="text-[13px]" style={{ padding: "9px 12px", color: "var(--ink3)" }}>Cancel</button>
-                  {editing && (
-                    <button onClick={() => void (async () => { if (await confirm({ title: "Delete this item?", message: `"${editing.title}" will be deleted.`, confirmLabel: "Delete", destructive: true })) { void handleDeleteMaintenanceItem(editing._id); resetMaintenanceForm(); } })()}
-                      className="ml-auto text-[12.5px]" style={{ color: "var(--tag-fg)" }}>Delete</button>
-                  )}
-                </div>
-              </div>
+            const primary = (label: string, onClick: () => void, disabled = false) => (
+              <button onClick={onClick} disabled={disabled} className="cta w-full rounded-[12px] text-[15px] font-semibold disabled:opacity-50"
+                style={{ minHeight: 50, background: "var(--btn-primary)", color: "var(--btn-fg)" }}>{label}</button>
             );
-            return (
-              <div style={{ padding: "14px 20px 20px" }} className="flex flex-col gap-2">
-                {sorted.length === 0 && !showMaintenanceForm && (
-                  <div className="text-[13.5px] px-2 py-2" style={{ color: "var(--muted)" }}>Things that come back every few months: filters, renewals, check-ups.</div>
-                )}
-                {sorted.map((m) => {
-                  if (editingMaintenanceItem?._id === m._id && showMaintenanceForm) return <div key={m._id}>{form(m)}</div>;
-                  const late = maintenanceDaysLate(m);
-                  const doneToday = isMaintenanceDoneToday(m);
-                  const missedTime = late === 0 && pastDueTime(m, todayStr, format(new Date(), "HH:mm"));
-                  const dueText = late > 0
-                    ? `${late} day${late === 1 ? "" : "s"} late`
-                    : missedTime ? `Missed ${hoursLabel({ dueTime: m.dueTime }).replace("by ", "")}`
-                    : late === 0 ? `Due today${m.dueTime || m.startTime ? ` ${hoursLabel(m)}` : ""}` : `Due ${format(parseYmd(m.nextDueDate), "EEE, MMM d")}`;
+            const danger = (label: string, onClick: () => void) => (
+              <button onClick={onClick} className="w-full text-[14px]" style={{ minHeight: 44, color: "var(--tag-fg)" }}>{label}</button>
+            );
+            const pill = (on: boolean) => ({ minHeight: 40, padding: "0 14px", fontWeight: on ? 600 : 400, color: on ? "var(--btn-fg)" : "var(--ink3)", background: on ? "var(--pill-active)" : "transparent", border: on ? "0" : "1px solid var(--field-bd)" }) as const;
+            const dayGrid = (selected: number[], toggle: (d: number) => void) => (
+              <div role="group" aria-label="Days" className="grid gap-1.5" style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
+                {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+                  const on = selected.includes(d);
                   return (
-                    <div key={m._id} className="hovrow flex items-center gap-3 rounded-[11px] cursor-pointer"
-                      style={{ padding: "12px 14px", background: "var(--field)", border: "1px solid var(--field-bd)" }}
-                      onClick={() => {
-                        setEditingMaintenanceItem(m);
-                        setMaintenanceFormData(maintenanceFormFrom(m));
-                        setShowMaintenanceForm(true);
-                      }}>
-                      <span className={cn("qcheck", doneToday && "checked")}
-                        title={doneToday ? "Done today" : hasWeekdays(m) ? `Mark done — next due on the next ${weekdaysLabel(m.daysOfWeek!)}` : `Mark done — next due in ${intervalLabel(m.intervalDays).toLowerCase()}`}
-                        onClick={(e) => { e.stopPropagation(); if (!doneToday) void handleMarkMaintenanceDone(m._id); }} />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[14px] truncate" style={{ color: doneToday ? "var(--strike)" : "var(--ink)", textDecoration: doneToday ? "line-through" : undefined }}>{m.title}</div>
-                        <div className="text-[11.5px] mt-0.5" style={{ color: "var(--muted)" }}>
-                          {maintenanceScheduleParts(m).join(" · ")} ·{" "}
-                          <span style={{ color: (late > 0 || missedTime) && !doneToday ? "var(--tag-fg)" : undefined }}>{doneToday ? "Done today" : dueText}</span>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-[15px] h-[15px] shrink-0" style={{ color: "var(--muted3)" }} />
-                    </div>
+                    <button key={d} type="button" aria-pressed={on} aria-label={DAY_FULL[d] ?? ""} onClick={() => toggle(d)}
+                      className="rounded-[10px] text-[14px] font-semibold"
+                      style={{ minHeight: 44, color: on ? "var(--btn-fg)" : "var(--muted)", background: on ? "var(--pill-active)" : "transparent", border: on ? "0" : "1px solid var(--field-bd)" }}>
+                      {DAY_LABELS[d]?.charAt(0)}
+                    </button>
                   );
                 })}
-                {showMaintenanceForm && !editingMaintenanceItem ? (
-                  form(null)
+              </div>
+            );
+            const timeCard = (v: { startTime: string; dueTime: string }, set: (n: { startTime: string; dueTime: string }) => void) => (
+              <ToggleCard title="Time of day" hint="Shows on your schedule at this time"
+                on={!!(v.startTime || v.dueTime)}
+                onToggle={() => set(v.startTime || v.dueTime ? { startTime: "", dueTime: "" } : { startTime: "", dueTime: "09:00" })}>
+                <TimeWindow startTime={v.startTime} dueTime={v.dueTime} onChange={set} />
+              </ToggleCard>
+            );
+            const seasonCard = (season: MaintenanceSeason | null, set: (s: MaintenanceSeason | null) => void, hint: string) => (
+              <ToggleCard title="Only part of the year" hint={hint} on={!!season}
+                onToggle={() => set(season ? null : { start: "04-01", end: "12-01" })}>
+                {season && <SeasonPicker value={season} onChange={set} />}
+              </ToggleCard>
+            );
+            const noteField = (value: string, set: (v: string) => void, placeholder: string) => (
+              <label className="flex flex-col gap-1.5">
+                <FieldLabel>Note · optional</FieldLabel>
+                <textarea rows={2} value={value} placeholder={placeholder} onChange={(e) => set(e.target.value)}
+                  className="rounded-[12px] text-[14px] outline-none resize-y" style={{ padding: "12px 14px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)" }} />
+              </label>
+            );
+
+            // ---------- Routine editor ----------
+            if (checklistTab !== "maintenance" && routineEditing) {
+              const f = checklistFormData;
+              const weekly = f.frequency === "weekly";
+              const nextDay = nextScheduledDay({ frequency: f.frequency, daysOfWeek: f.daysOfWeek, season: f.season ?? undefined },
+                editingChecklistItem && isChecklistItemCompletedToday(editingChecklistItem) ? format(addDays(new Date(), 1), "yyyy-MM-dd") : todayStr);
+              const by = f.dueTime ? ` ${hoursLabel({ startTime: f.startTime || undefined, dueTime: f.dueTime })}` : "";
+              const save = () => void (editingChecklistItem ? handleUpdateChecklistItem() : handleAddChecklistItem());
+              return (
+                <div className="flex flex-col gap-4" style={{ padding: "8px 22px 28px" }}>
+                  {back("Routines", resetChecklistForm)}
+                  <label className="flex flex-col gap-1.5">
+                    <FieldLabel>Name</FieldLabel>
+                    <input autoFocus={!editingChecklistItem} value={f.title} placeholder="e.g. Move the car"
+                      onChange={(e) => setChecklistFormData((p) => ({ ...p, title: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === "Enter" && f.title.trim()) save(); }}
+                      className="rounded-[12px] text-[16px] font-medium outline-none" style={input} />
+                  </label>
+                  <section className="flex flex-col gap-2.5">
+                    <FieldLabel>Repeats</FieldLabel>
+                    <Segmented label="Repeats" value={f.frequency}
+                      options={[{ id: "daily", label: "Every day" }, { id: "weekly", label: "On certain days" }]}
+                      onChange={(v) => setChecklistFormData((p) => ({ ...p, frequency: v, daysOfWeek: v === "daily" ? [] : p.daysOfWeek.length ? p.daysOfWeek : [new Date().getDay()] }))} />
+                    {weekly && dayGrid(f.daysOfWeek, (d) => setChecklistFormData((p) => {
+                      const next = p.daysOfWeek.includes(d) ? p.daysOfWeek.filter((x) => x !== d) : [...p.daysOfWeek, d];
+                      return next.length ? { ...p, daysOfWeek: next } : p;
+                    }))}
+                  </section>
+                  {timeCard(f, (v) => setChecklistFormData((p) => ({ ...p, ...v })))}
+                  {seasonCard(f.season, (s) => setChecklistFormData((p) => ({ ...p, season: s })), "Hidden off-season, never counted as missed")}
+                  <section className="rounded-[14px] overflow-hidden" style={card}>
+                    <div className="flex items-center justify-between gap-3" style={{ padding: "12px 14px", minHeight: 52, borderBottom: "1px solid var(--line2)" }}>
+                      <span className="flex flex-col gap-0.5">
+                        <span className="text-[14.5px]" style={{ color: "var(--ink)" }}>Carry over if missed</span>
+                        <span className="text-[12px]" style={{ color: "var(--muted)" }}>Stays on your routine until done or let go</span>
+                      </span>
+                      <Switch label="Carry over if missed" on={carriesOver({ frequency: f.frequency, carryOver: f.carryOver ?? undefined })}
+                        onToggle={() => setChecklistFormData((p) => ({ ...p, carryOver: !carriesOver({ frequency: p.frequency, carryOver: p.carryOver ?? undefined }) }))} />
+                    </div>
+                    <div style={{ padding: "12px 14px" }}>
+                      {renderRoutineChecklistPicker(f.checklists, (next) => setChecklistFormData((p) => ({ ...p, checklists: next })))}
+                    </div>
+                  </section>
+                  {noteField(f.description, (v) => setChecklistFormData((p) => ({ ...p, description: v })), "Shown from the routine card")}
+                  {nextDay && f.title.trim() && (
+                    <p className="m-0 text-[13px] rounded-[12px]" style={{ padding: "12px 14px", background: "var(--chip)", color: "var(--ink3)" }}>
+                      Next: <b className="font-semibold">{nextDay === todayStr ? "today" : format(parseYmd(nextDay), "EEEE, MMM d")}{by}</b>.
+                      {f.season && ` Quiet between ${seasonLabel({ start: f.season.end, end: f.season.start }).replace(" → ", " and ")}.`}
+                    </p>
+                  )}
+                  <div className="flex flex-col gap-2 mt-1">
+                    {primary(checklistLoading ? "Saving…" : editingChecklistItem ? "Save" : "Add routine", save, !f.title.trim() || checklistLoading || hoursInvalid(f) || (weekly && f.daysOfWeek.length === 0))}
+                    {editingChecklistItem && danger("Delete routine", () => void (async () => {
+                      const item = editingChecklistItem;
+                      if (await confirm({ title: "Delete this routine?", message: `"${item.title}" and its history will be deleted.`, confirmLabel: "Delete", destructive: true })) {
+                        resetChecklistForm();
+                        void handleDeleteChecklistItem(item._id);
+                      }
+                    })())}
+                  </div>
+                </div>
+              );
+            }
+
+            // ---------- Maintenance editor ----------
+            if (checklistTab === "maintenance" && maintEditing) {
+              const f = maintenanceFormData;
+              const editing = editingMaintenanceItem;
+              const weekly = f.daysOfWeek.length > 0;
+              const isPreset = INTERVAL_PRESETS.some((p) => p.days === f.intervalDays);
+              const due = editing ? editing.nextDueDate : (f.nextDueDate || null);
+              const doneToday = editing ? isMaintenanceDoneToday(editing) : false;
+              const late = editing ? maintenanceDaysLate(editing) : 0;
+              const save = () => void (editing ? handleUpdateMaintenanceItem() : handleAddMaintenanceItem());
+              return (
+                <div className="flex flex-col gap-4" style={{ padding: "8px 22px 28px" }}>
+                  <div className="flex items-center justify-between gap-2">
+                    {back("Maintenance", resetMaintenanceForm)}
+                    {editing?.lastCompletedDate && <span className="text-[12px]" style={{ color: "var(--muted)" }}>Last done {format(parseYmd(editing.lastCompletedDate), "MMM d")}</span>}
+                  </div>
+                  <label className="flex flex-col gap-1.5">
+                    <FieldLabel>Name</FieldLabel>
+                    <input autoFocus={!editing} value={f.title} placeholder="e.g. Annual doctor visit"
+                      onChange={(e) => setMaintenanceFormData((p) => ({ ...p, title: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === "Enter" && f.title.trim()) save(); }}
+                      className="rounded-[12px] text-[16px] font-medium outline-none" style={input} />
+                  </label>
+                  {editing && due && (
+                    <section className="flex items-center gap-3 rounded-[14px]" style={{ padding: 14, background: "var(--chip)" }}>
+                      <span className="flex-1 flex flex-col gap-0.5 min-w-0">
+                        <FieldLabel>{doneToday ? "Done today · next due" : late > 0 ? "Late" : "Next due"}</FieldLabel>
+                        <span className="text-[21px]" style={{ fontFamily: "var(--font-serif)", color: late > 0 && !doneToday ? "var(--tag-fg)" : "var(--ink)" }}>{format(parseYmd(due), "EEEE, MMM d")}</span>
+                        <span className="text-[12px]" style={{ color: "var(--muted)" }}>
+                          {late > 0 && !doneToday ? `${late} day${late === 1 ? "" : "s"} late` : late === 0 ? "today" : `in ${-late} day${late === -1 ? "" : "s"}`}{editing.dueTime ? ` · ${hoursLabel(editing)}` : ""}
+                        </span>
+                      </span>
+                      {!doneToday && (
+                        <button onClick={() => void handleMarkMaintenanceDone(editing._id)} className="shrink-0 rounded-[10px] text-[13.5px] font-semibold"
+                          style={{ minHeight: 44, padding: "0 14px", background: "var(--btn-primary)", color: "var(--btn-fg)" }}>Mark done</button>
+                      )}
+                    </section>
+                  )}
+                  <section className="flex flex-col gap-2.5">
+                    <FieldLabel>Repeats</FieldLabel>
+                    <div className="flex flex-wrap gap-1.5">
+                      {INTERVAL_PRESETS.map((p) => {
+                        const on = !weekly && f.intervalDays === p.days;
+                        return <button key={p.label} onClick={() => setMaintenanceFormData((x) => ({ ...x, intervalDays: p.days, daysOfWeek: [] }))} className="rounded-[10px] text-[13.5px]" style={pill(on)}>{p.days === 30 ? "Monthly" : p.days === 365 ? "Yearly" : `Every ${p.label}`}</button>;
+                      })}
+                      {!weekly && !isPreset && <span className="rounded-[10px] text-[13.5px] inline-flex items-center" style={pill(true)}>{intervalLabel(f.intervalDays)}</span>}
+                      <button onClick={() => setMaintenanceFormData((x) => ({ ...x, daysOfWeek: x.daysOfWeek.length ? x.daysOfWeek : [new Date().getDay()] }))} className="rounded-[10px] text-[13.5px]" style={pill(weekly)}>On weekdays</button>
+                    </div>
+                    {weekly && dayGrid(f.daysOfWeek, (d) => setMaintenanceFormData((p) => {
+                      const next = p.daysOfWeek.includes(d) ? p.daysOfWeek.filter((x) => x !== d) : [...p.daysOfWeek, d];
+                      return next.length ? { ...p, daysOfWeek: next } : p;
+                    }))}
+                    <span className="text-[12px]" style={{ color: "var(--muted)" }}>Marking it done moves the next date forward from that day.</span>
+                  </section>
+                  <label className="flex flex-col gap-1.5">
+                    <FieldLabel>{editing ? "Next due date" : "First due · optional"}</FieldLabel>
+                    <input type="date" value={f.nextDueDate} onChange={(e) => setMaintenanceFormData((p) => ({ ...p, nextDueDate: e.target.value }))}
+                      className="rounded-[12px] text-[14.5px] outline-none" style={input} />
+                    {!editing && <span className="text-[12px]" style={{ color: "var(--muted)" }}>{weekly ? "Empty: the next chosen weekday." : "Empty: one interval from today."}</span>}
+                  </label>
+                  {timeCard(f, (v) => setMaintenanceFormData((p) => ({ ...p, ...v })))}
+                  {seasonCard(f.season, (s) => setMaintenanceFormData((p) => ({ ...p, season: s })), "Quiet off-season: no due dates, reminders or late flags")}
+                  <section className="rounded-[14px]" style={{ ...card, padding: "12px 14px" }}>
+                    {renderRoutineChecklistPicker(f.checklists, (next) => setMaintenanceFormData((p) => ({ ...p, checklists: next })))}
+                  </section>
+                  {notifApi && (
+                    <section className="flex flex-col gap-2">
+                      <FieldLabel>Remind me</FieldLabel>
+                      {editing ? (
+                        <ReminderPicker api={notifApi} kind="maintenance" itemId={editing._id} defaultLabel={REMINDER_LEAD_LABELS[notifPrefs?.defaultLead ?? "2_days"]} />
+                      ) : (
+                        <span className="text-[12.5px]" style={{ color: "var(--muted)" }}>Uses your default heads-up. You can change it after adding.</span>
+                      )}
+                    </section>
+                  )}
+                  {noteField(f.description, (v) => setMaintenanceFormData((p) => ({ ...p, description: v })), "Shown from the routine card")}
+                  <div className="flex flex-col gap-2 mt-1">
+                    {primary(editing ? "Save" : "Add item", save, !f.title.trim() || hoursInvalid(f))}
+                    {editing && danger("Delete item", () => void (async () => {
+                      if (await confirm({ title: "Delete this item?", message: `"${editing.title}" will be deleted.`, confirmLabel: "Delete", destructive: true })) {
+                        resetMaintenanceForm();
+                        void handleDeleteMaintenanceItem(editing._id);
+                      }
+                    })())}
+                  </div>
+                </div>
+              );
+            }
+
+            // ---------- Lists ----------
+            const daily = checklistItems.filter((i) => i.frequency === "daily");
+            const weeklyItems = checklistItems.filter((i) => i.frequency === "weekly");
+            const routineSub = (i: ChecklistItem) => [
+              i.frequency === "weekly" ? weekdaysLabel(i.daysOfWeek ?? []) || "No days set" : "",
+              hoursLabel(i),
+              i.season ? seasonLabel(i.season).replace(" → ", " – ") : "",
+              i.checklists?.length ? `Checklist: ${i.checklists.map((c) => c.name).join(", ")}` : "",
+              i.frequency === "weekly" && i.carryOver === false ? "lets misses go" : i.frequency === "daily" && i.carryOver ? "carries over if missed" : "",
+            ].filter(Boolean).join(" · ");
+            const group = (label: string, list: ChecklistItem[], withReorder: boolean) => list.length > 0 && (
+              <section className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between" style={{ padding: "0 4px" }}>
+                  <h3 className="m-0 text-[11px] font-medium uppercase tracking-[0.14em]" style={{ color: "var(--muted)" }}>{label} · {list.length}</h3>
+                  {withReorder && (
+                    <button onClick={() => setRoutineReorder((r) => !r)} className="text-[12.5px]" style={{ minHeight: 32, color: routineReorder ? "var(--accent)" : "var(--muted5)", fontWeight: routineReorder ? 600 : 400 }}>
+                      {routineReorder ? "Done" : "Reorder"}
+                    </button>
+                  )}
+                </div>
+                <div className="rounded-[14px] overflow-hidden" style={card}>
+                  {list.map((item, idx) => {
+                    const sub = routineSub(item);
+                    const body = (
+                      <span className="flex-1 flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[15px] break-words" style={{ color: "var(--ink)" }}>{item.title}</span>
+                        {sub && <span className="text-[12px] break-words" style={{ color: "var(--muted)" }}>{sub}</span>}
+                      </span>
+                    );
+                    return (
+                      <div key={item._id} style={{ borderTop: idx ? "1px solid var(--line2)" : undefined }}>
+                        {routineReorder ? (
+                          <div className="flex items-center gap-3" style={{ padding: "10px 14px", minHeight: 56 }}>
+                            {body}
+                            <button onClick={() => void handleReorderChecklistItem(item, "up", list)} disabled={idx === 0} aria-label={`Move ${item.title} up`}
+                              className="grid place-items-center rounded-[9px] disabled:opacity-25" style={{ width: 40, height: 40, background: "var(--chip)", color: "var(--ink3)" }}><ChevronUp className="w-[16px] h-[16px]" /></button>
+                            <button onClick={() => void handleReorderChecklistItem(item, "down", list)} disabled={idx === list.length - 1} aria-label={`Move ${item.title} down`}
+                              className="grid place-items-center rounded-[9px] disabled:opacity-25" style={{ width: 40, height: 40, background: "var(--chip)", color: "var(--ink3)" }}><ChevronDown className="w-[16px] h-[16px]" /></button>
+                          </div>
+                        ) : (
+                          <button onClick={() => openChecklistItemForEdit(item)} className={rowBtn} style={{ padding: "10px 14px", minHeight: 56 }}>
+                            {body}{chevron}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+            const maintSorted = [...maintenanceItems].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+
+            return (
+              <div className="flex flex-col gap-5" style={{ padding: "16px 22px 28px" }}>
+                <Segmented label="Show" value={checklistTab === "maintenance" ? "maintenance" : "all"}
+                  options={[{ id: "all", label: `Routines · ${checklistItems.length}` }, { id: "maintenance", label: `Maintenance · ${maintenanceItems.length}` }]}
+                  onChange={(v) => { setChecklistTab(v); setRoutineReorder(false); }} />
+
+                {checklistTab !== "maintenance" ? (
+                  <>
+                    {checklistItems.length === 0 && (
+                      <p className="m-0 text-[13.5px]" style={{ color: "var(--muted)" }}>Nothing yet. Add the small things you do every day, or on certain days.</p>
+                    )}
+                    {group("Every day", daily, true)}
+                    {group("On certain days", weeklyItems, daily.length === 0)}
+                    {!routineReorder && primary("+ New routine", () => { resetChecklistForm(); setShowChecklistForm(true); })}
+                  </>
                 ) : (
-                  <button onClick={() => { resetMaintenanceForm(); setShowMaintenanceForm(true); }} className="hovrow text-[13px] text-center rounded-[11px]" style={{ padding: "11px", border: "1px dashed var(--check-bd)", color: "var(--muted5)" }}>+ Add a maintenance item</button>
+                  <>
+                    {maintSorted.length === 0 ? (
+                      <p className="m-0 text-[13.5px]" style={{ color: "var(--muted)" }}>Things that come back every few months: filters, renewals, check-ups.</p>
+                    ) : (
+                      <div className="rounded-[14px] overflow-hidden" style={card}>
+                        {maintSorted.map((m, idx) => {
+                          const late = maintenanceDaysLate(m);
+                          const doneToday = isMaintenanceDoneToday(m);
+                          const missedTime = late === 0 && pastDueTime(m, todayStr, format(new Date(), "HH:mm"));
+                          const dueText = doneToday ? "Done today"
+                            : late > 0 ? `${late} day${late === 1 ? "" : "s"} late`
+                            : missedTime ? `Missed ${hoursLabel({ dueTime: m.dueTime }).replace("by ", "")}`
+                            : late === 0 ? "Due today" : `Due ${format(parseYmd(m.nextDueDate), "EEE, MMM d")}`;
+                          return (
+                            <button key={m._id} onClick={() => { setEditingMaintenanceItem(m); setMaintenanceFormData(maintenanceFormFrom(m)); setShowMaintenanceForm(true); }}
+                              className={rowBtn} style={{ padding: "10px 14px", minHeight: 56, borderTop: idx ? "1px solid var(--line2)" : undefined }}>
+                              <span className="flex-1 flex flex-col gap-0.5 min-w-0">
+                                <span className="text-[15px] break-words" style={{ color: "var(--ink)" }}>{m.title}</span>
+                                <span className="text-[12px] break-words" style={{ color: "var(--muted)" }}>
+                                  {maintenanceScheduleParts(m).join(" · ")} · <span style={{ color: (late > 0 || missedTime) && !doneToday ? "var(--tag-fg)" : undefined }}>{dueText}</span>
+                                </span>
+                              </span>
+                              {chevron}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {primary("+ New maintenance item", () => { resetMaintenanceForm(); setShowMaintenanceForm(true); })}
+                  </>
                 )}
               </div>
             );
