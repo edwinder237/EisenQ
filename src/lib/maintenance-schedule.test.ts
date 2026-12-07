@@ -115,3 +115,13 @@ describe("weekday label", () => {
     expect(weekdaysLabel([1, 3, 1])).toBe("Mon & Wed");
   });
 });
+
+describe("next routine day", () => {
+  it("skips to the next weekday, and over the off-season", async () => {
+    const { nextScheduledDay } = await import("./routine");
+    const car = { frequency: "weekly" as const, daysOfWeek: [1, 3], season: { start: "04-01", end: "12-01" } };
+    expect(nextScheduledDay(car, "2026-11-24")).toBe("2026-11-25");
+    expect(nextScheduledDay(car, "2026-12-02")).toBe("2027-04-05");
+    expect(nextScheduledDay({ frequency: "daily" as const }, "2026-12-02")).toBe("2026-12-02");
+  });
+});

@@ -100,3 +100,12 @@ export function weeklyLabel(daysOfWeek: number[] | undefined): string | null {
   if (daysOfWeek.length === 7) return "Daily";
   return [...daysOfWeek].sort((a, b) => a - b).map(d => DAY_SHORT[d]).join(" · ");
 }
+
+/** First day on or after `from` the item comes up (its weekdays, in season), or null within two years. */
+export function nextScheduledDay(item: Pick<RoutineItemLike, "frequency" | "daysOfWeek" | "season">, from: string): string | null {
+  for (let i = 0; i < 730; i++) {
+    const day = addDays(from, i);
+    if (isScheduledOn(item, day)) return day;
+  }
+  return null;
+}
