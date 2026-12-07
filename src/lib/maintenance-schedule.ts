@@ -112,7 +112,7 @@ export function seasonLabel(season: MaintenanceSeason): string {
 
 /** "Mon & Wed", "Mon, Wed & Fri", "Every day". */
 export function weekdaysLabel(days: number[]): string {
-  const sorted = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); // Monday first
+  const sorted = [...new Set(days)].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); // Monday first, no repeats
   if (sorted.length === 7) return "Every day";
   const names = sorted.map((d) => DAY_SHORT[d]!);
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} & ${names.at(-1)}`;

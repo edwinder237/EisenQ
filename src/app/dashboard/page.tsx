@@ -699,6 +699,9 @@ export default function HomePage() {
   const [checklistLoading, setChecklistLoading] = useState(false);
   const [showChecklistForm, setShowChecklistForm] = useState(false);
   const [checklistTab, setChecklistTab] = useState<"today" | "all" | "maintenance">("today");
+  // Routine list: arrows to reorder only while this is on; done items fold away.
+  const [routineReorder, setRoutineReorder] = useState(false);
+  const [routineDoneOpen, setRoutineDoneOpen] = useState(false);
   const [maintenanceItems, setMaintenanceItems] = useState<MaintenanceItem[]>([]);
   const [showMaintenanceForm, setShowMaintenanceForm] = useState(false);
   const [editingMaintenanceItem, setEditingMaintenanceItem] = useState<MaintenanceItem | null>(null);
@@ -5833,51 +5836,29 @@ export default function HomePage() {
             <button onClick={() => { setRoutineDrawerOpen(false); resetChecklistForm(); resetMaintenanceForm(); }} className="p-1 text-[20px]" style={{ color: "var(--muted)" }}>✕</button>
           </div>
           <div className="flex gap-1.5" style={{ padding: "18px 26px 0" }}>
-            {(["today", "all", "maintenance"] as const).map((tab) => (
-              <button key={tab} onClick={() => setChecklistTab(tab)}
-                className="text-[13px] rounded-[9px] capitalize"
-                style={{ padding: "7px 15px", fontWeight: checklistTab === tab ? 600 : 400, color: checklistTab === tab ? "var(--btn-fg)" : "var(--accent)", background: checklistTab === tab ? "var(--pill-active)" : "var(--chip)" }}>
-                {tab}
-              </button>
-            ))}
+            {(["today", "all", "maintenance"] as const).map((tab) => {
+              const active = checklistTab === tab;
+              const dueMaint = maintenanceItems.filter((m) => m.nextDueDate <= todayStr && !isMaintenanceDoneToday(m)).length;
+              const count = tab === "today" ? `${todaysChecklistItems.filter((i) => !isChecklistItemCompletedToday(i)).length}`
+                : tab === "all" ? `${checklistItems.length}`
+                : dueMaint ? `${dueMaint} due` : "";
+              return (
+                <button key={tab} onClick={() => { setChecklistTab(tab); setRoutineReorder(false); }}
+                  className="text-[13px] rounded-[9px] capitalize inline-flex items-center gap-1.5"
+                  style={{ padding: "7px 14px", fontWeight: active ? 600 : 400, color: active ? "var(--btn-fg)" : "var(--accent)", background: active ? "var(--pill-active)" : "var(--chip)" }}>
+                  {tab}
+                  {count && <span className="text-[11.5px] tabular-nums" style={{ opacity: 0.65, fontWeight: 500 }}>{count}</span>}
+                </button>
+              );
+            })}
           </div>
 
-          {checklistTab !== "maintenance" && (
-            <div style={{ padding: "14px 20px 4px" }} className="flex flex-col">
-              {(checklistTab === "all" ? checklistItems : todaysChecklistItems).length === 0 && (
-                <div className="text-[13.5px] px-2 py-3" style={{ color: "var(--muted)" }}>No routine items yet.</div>
-              )}
-              {(() => {
-                const visible = checklistTab === "all" ? checklistItems : todaysChecklistItems;
-                return visible.map((item, idx) => {
-                const done = isChecklistItemCompletedToday(item);
-                const badge = item.frequency === "daily" ? "daily" : (item.daysOfWeek?.length ? item.daysOfWeek.map((d) => DAY_LABELS[d]).join(", ") : "weekly");
-                const carries = carriesOver(item);
-                return (
-                  <div key={item._id} className="flex items-center gap-[10px] rounded-[10px]" style={{ padding: "10px 8px" }}>
-                    <span className="text-[11px] tabular-nums w-[16px] text-right shrink-0" style={{ color: "var(--muted4)" }}>{idx + 1}</span>
-                    <span className={cn("qcheck", done && "checked")} onClick={() => void handleToggleChecklistItem(item._id)} />
-                    <span className="flex-1 text-[14px]" style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{item.title}</span>
-                    <span className="text-[11px] rounded-[6px]" style={{ padding: "2px 9px", color: "var(--muted)", background: "var(--chip)" }}>{badge}</span>
-                    {carries && <span title="Carries over if missed" className="text-[11px]" style={{ color: "var(--muted4)" }}>↪</span>}
-                    <div className="flex flex-col shrink-0">
-                      <button onClick={() => void handleReorderChecklistItem(item, "up", visible)} disabled={idx === 0}
-                        title="Move up" className={cn("p-0 leading-none", idx === 0 ? "opacity-25" : "opacity-60 hover:opacity-100")} style={{ color: "var(--muted2)" }}>
-                        <ChevronUp className="w-[14px] h-[14px]" />
-                      </button>
-                      <button onClick={() => void handleReorderChecklistItem(item, "down", visible)} disabled={idx === visible.length - 1}
-                        title="Move down" className={cn("p-0 leading-none", idx === visible.length - 1 ? "opacity-25" : "opacity-60 hover:opacity-100")} style={{ color: "var(--muted2)" }}>
-                        <ChevronDown className="w-[14px] h-[14px]" />
-                      </button>
-                    </div>
-                    <button onClick={() => openChecklistItemForEdit(item)} style={{ color: "var(--muted2)" }} className="text-[13px] p-0.5"><Edit3 className="w-[15px] h-[15px]" /></button>
-                    <button onClick={() => void handleDeleteChecklistItem(item._id)} style={{ color: "var(--tag-fg)" }} className="p-0.5"><Trash2 className="w-[15px] h-[15px]" /></button>
-                  </div>
-                );
-                });
-              })()}
-              {showChecklistForm ? (
-                <div className="rounded-[14px] mt-2" style={{ margin: "8px 2px 20px", padding: "18px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
+          {checklistTab !== "maintenance" && (() => {
+            // One action per row: the circle ticks it, the row opens its editor
+            // in place. Only what differs from the default ("every day, any
+            // time") is shown. Delete lives in the editor; reordering is a mode.
+            const routineForm = () => (
+                <div className="rounded-[14px]" style={{ margin: "4px 0 8px", padding: "18px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
                   <div style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[16px] mb-3">{editingChecklistItem ? "Edit routine item" : "New routine item"}</div>
                   <input type="text" autoFocus placeholder="e.g. Drink water" value={checklistFormData.title}
                     onChange={(e) => setChecklistFormData((p) => ({ ...p, title: e.target.value }))}
@@ -5926,13 +5907,139 @@ export default function HomePage() {
                     <button onClick={editingChecklistItem ? handleUpdateChecklistItem : handleAddChecklistItem} disabled={!checklistFormData.title.trim() || checklistLoading || hoursWindowInvalid(checklistFormData)}
                       className="cta text-[13px] font-semibold rounded-[10px] disabled:opacity-50" style={{ padding: "9px 20px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>{checklistLoading ? "Saving…" : editingChecklistItem ? "Update" : "Add item"}</button>
                     <button onClick={resetChecklistForm} className="text-[13px]" style={{ padding: "9px 16px", color: "var(--accent)" }}>Cancel</button>
+                    {editingChecklistItem && (
+                      <button
+                        onClick={() => void (async () => {
+                          const item = editingChecklistItem;
+                          if (await confirm({ title: "Delete this routine item?", message: `"${item.title}" and its history will be deleted.`, confirmLabel: "Delete", destructive: true })) {
+                            resetChecklistForm();
+                            void handleDeleteChecklistItem(item._id);
+                          }
+                        })()}
+                        className="ml-auto text-[12.5px]" style={{ color: "var(--tag-fg)" }}>Delete</button>
+                    )}
                   </div>
                 </div>
-              ) : (
-                <button onClick={() => setShowChecklistForm(true)} className="hovrow text-[13px] text-center rounded-[11px] mt-2" style={{ margin: "8px 2px 20px", padding: "11px", border: "1px dashed var(--check-bd)", color: "var(--muted5)" }}>+ Add a routine item</button>
-              )}
-            </div>
-          )}
+            );
+            const meta = (item: ChecklistItem) => [
+              item.frequency === "weekly" ? weekdaysLabel(item.daysOfWeek ?? []) || "Weekly" : "",
+              hoursLabel(item),
+              item.season ? seasonLabel(item.season) : "",
+            ].filter(Boolean).join(" · ");
+            const isEditing = (item: ChecklistItem) => showChecklistForm && editingChecklistItem?._id === item._id;
+            const row = (item: ChecklistItem, list: ChecklistItem[], idx: number) => {
+              if (isEditing(item)) return <div key={item._id}>{routineForm()}</div>;
+              const done = isChecklistItemCompletedToday(item);
+              const sub = meta(item);
+              return (
+                <div key={item._id} role="button" tabIndex={0}
+                  onClick={() => { if (!routineReorder) openChecklistItemForEdit(item); }}
+                  onKeyDown={(e) => { if (!routineReorder && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openChecklistItemForEdit(item); } }}
+                  className={cn("flex items-center gap-3 rounded-[11px]", !routineReorder && "hovrow cursor-pointer")}
+                  style={{ padding: "10px 10px" }}>
+                  <span className={cn("qcheck shrink-0", done && "checked")} title={done ? "Done today · tap to undo" : "Mark done for today"}
+                    onClick={(e) => { e.stopPropagation(); void handleToggleChecklistItem(item._id); }} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[14px] leading-snug break-words" style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{item.title}</div>
+                    {(!!sub || !!item.checklists?.length) && (
+                      <div className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] mt-0.5" style={{ color: "var(--muted)" }}>
+                        {sub && <span className="break-words">{sub}</span>}
+                        {item.checklists?.length ? (
+                          <span className="inline-flex items-center gap-1">
+                            {sub && <span>·</span>}
+                            <ListChecks className="w-[12px] h-[12px]" />
+                            {item.checklists.map((c) => c.name).join(", ")}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                  {routineReorder ? (
+                    <div className="flex shrink-0 gap-0.5" onClick={(e) => e.stopPropagation()}>
+                      <button onClick={() => void handleReorderChecklistItem(item, "up", list)} disabled={idx === 0} aria-label={`Move ${item.title} up`}
+                        className="grid place-items-center rounded-[8px] disabled:opacity-25" style={{ width: 30, height: 30, background: "var(--chip)", color: "var(--ink3)" }}>
+                        <ChevronUp className="w-[15px] h-[15px]" />
+                      </button>
+                      <button onClick={() => void handleReorderChecklistItem(item, "down", list)} disabled={idx === list.length - 1} aria-label={`Move ${item.title} down`}
+                        className="grid place-items-center rounded-[8px] disabled:opacity-25" style={{ width: 30, height: 30, background: "var(--chip)", color: "var(--ink3)" }}>
+                        <ChevronDown className="w-[15px] h-[15px]" />
+                      </button>
+                    </div>
+                  ) : (
+                    <ChevronRight className="w-[15px] h-[15px] shrink-0" style={{ color: "var(--muted3)" }} />
+                  )}
+                </div>
+              );
+            };
+            const section = (title: string, list: ChecklistItem[], right?: ReactNode) => list.length > 0 && (
+              <div className="mb-2">
+                <div className="flex items-center justify-between" style={{ padding: "10px 10px 4px" }}>
+                  <span className="text-[10.5px] uppercase tracking-[0.14em]" style={{ color: "var(--muted)" }}>{title}</span>
+                  {right}
+                </div>
+                {list.map((item, i) => row(item, list, i))}
+              </div>
+            );
+            const reorderToggle = (
+              <button onClick={() => { setRoutineReorder((r) => !r); resetChecklistForm(); }}
+                className="text-[12px]" style={{ color: routineReorder ? "var(--accent)" : "var(--muted5)", fontWeight: routineReorder ? 600 : 400 }}>
+                {routineReorder ? "Done reordering" : "Reorder"}
+              </button>
+            );
+
+            const total = todaysChecklistItems.length;
+            const doneToday = todaysChecklistItems.filter(isChecklistItemCompletedToday);
+            const left = todaysChecklistItems.filter((i) => !isChecklistItemCompletedToday(i));
+            const daily = checklistItems.filter((i) => i.frequency === "daily");
+            const weekly = checklistItems.filter((i) => i.frequency === "weekly");
+
+            return (
+              <div style={{ padding: "12px 16px 4px" }} className="flex flex-col">
+                {checklistTab === "today" && (
+                  total === 0 ? (
+                    <div className="text-[13.5px] px-2.5 py-3" style={{ color: "var(--muted)" }}>Nothing on your routine today.</div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-3" style={{ padding: "4px 10px 6px" }}>
+                        <div className="flex-1 h-[4px] rounded-full overflow-hidden" style={{ background: "var(--chip)" }}>
+                          <div className="h-full rounded-full" style={{ width: `${(doneToday.length / total) * 100}%`, background: "var(--accent)", transition: "width .3s ease" }} />
+                        </div>
+                        <span className="text-[12px] tabular-nums shrink-0" style={{ color: "var(--muted)" }}>{doneToday.length} of {total} done</span>
+                      </div>
+                      {left.length === 0 && !routineReorder ? (
+                        <div className="text-[13.5px] px-2.5 py-2" style={{ color: "var(--ink3)" }}>All done for today.</div>
+                      ) : section("To do", routineReorder ? todaysChecklistItems : left, reorderToggle)}
+                      {!routineReorder && doneToday.length > 0 && (
+                        <div className="mb-2">
+                          <button onClick={() => setRoutineDoneOpen((o) => !o)} aria-expanded={routineDoneOpen}
+                            className="w-full flex items-center gap-1.5 text-[10.5px] uppercase tracking-[0.14em]" style={{ padding: "10px 10px 4px", color: "var(--muted)" }}>
+                            <ChevronRight className="w-[12px] h-[12px]" style={{ transform: routineDoneOpen ? "rotate(90deg)" : undefined, transition: "transform .15s" }} />
+                            Done · {doneToday.length}
+                          </button>
+                          {routineDoneOpen && doneToday.map((item, i) => row(item, doneToday, i))}
+                        </div>
+                      )}
+                    </>
+                  )
+                )}
+                {checklistTab === "all" && (
+                  checklistItems.length === 0 ? (
+                    <div className="text-[13.5px] px-2.5 py-3" style={{ color: "var(--muted)" }}>No routine items yet. Add the small things you do every day or every week.</div>
+                  ) : (
+                    <>
+                      {section("Every day", daily, reorderToggle)}
+                      {section("On certain days", weekly, daily.length === 0 ? reorderToggle : undefined)}
+                    </>
+                  )
+                )}
+                {showChecklistForm && !editingChecklistItem ? (
+                  routineForm()
+                ) : !routineReorder && (
+                  <button onClick={() => { resetChecklistForm(); setShowChecklistForm(true); }} className="hovrow text-[13px] text-center rounded-[11px]" style={{ margin: "8px 0 20px", padding: "11px", border: "1px dashed var(--check-bd)", color: "var(--muted5)" }}>+ Add a routine item</button>
+                )}
+              </div>
+            );
+          })()}
 
           {checklistTab === "maintenance" && (() => {
             // One row per item, soonest due first. The row is the edit target;

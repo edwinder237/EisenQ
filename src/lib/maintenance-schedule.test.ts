@@ -109,3 +109,9 @@ describe("routine items with a season", () => {
     expect(missed).toContain("2026-11-30");
   });
 });
+
+describe("weekday label", () => {
+  it("never repeats a day", () => {
+    expect(weekdaysLabel([1, 3, 1])).toBe("Mon & Wed");
+  });
+});
