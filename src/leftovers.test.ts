@@ -41,44 +41,49 @@ const imported = new Set(
   ),
 );
 
-// Prepared, not switched on: a module written and tested ahead of the routes
-// and screens that will use it, each with the plan it waits for. It's left
-// out of the two checks below, and comes off this list in the change that
-// first imports it: the last test here fails if it's still listed then.
-const PREPARED = new Set([
-  // Socle's Availability client (docs/integrations/socle-availability.md).
-  join(SRC, "server/socle-availability.ts"),
-]);
+// The one exception, for one file: Socle's Availability client
+// (src/server/socle-availability.ts) may export what only Socle's sign-in will
+// use, which waits for Socle's shared client
+// (docs/integrations/socle-availability.md). The module itself must be
+// imported like any other. The last test here fails once nothing in it waits
+// any more, so the exception goes then.
+const WAITS_FOR_SIGN_IN = join(SRC, "server/socle-availability.ts");
 
 // Modules that are reached some other way than an import.
 const entryPoint = (f: string) =>
   /\/(page|layout|route|manifest|middleware)\.tsx?$/.test(f) || f === join(SRC, "env.js") || f === join(SRC, "middleware.ts");
 
+/** The functions and constants a file exports that no production code uses. */
+function unusedExports(file: string, sources: string[]): string[] {
+  const unused: string[] = [];
+  for (const m of readFileSync(file, "utf8").matchAll(/^export\s+(?:async\s+)?(?:function\*?|const)\s+([A-Za-z_$][\w$]*)/gm)) {
+    const word = new RegExp(`\\b${m[1]!.replace(/\$/g, "\\$")}\\b`, "g");
+    const uses = sources.reduce((n, s) => n + (s.match(word)?.length ?? 0), 0);
+    if (uses < 2) unused.push(`${rel(file)}: ${m[1]}`);
+  }
+  return unused;
+}
+
 describe("no leftovers", () => {
   it("every module is imported by the app", () => {
-    const unused = production.filter((f) => f.startsWith(SRC) && !entryPoint(f) && !imported.has(f) && !PREPARED.has(f)).map(rel);
+    const unused = production.filter((f) => f.startsWith(SRC) && !entryPoint(f) && !imported.has(f)).map(rel);
     expect(unused).toEqual([]);
   });
 
   it("every exported function and component is used somewhere", () => {
     const sources = production.map((f) => readFileSync(f, "utf8"));
     const unused: string[] = [];
-    for (const file of production.filter((f) => /\/src\/(components|hooks|lib|server)\//.test(f) && !PREPARED.has(f))) {
-      const text = readFileSync(file, "utf8");
-      for (const m of text.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const)\s+([A-Za-z_$][\w$]*)/gm)) {
-        const word = new RegExp(`\\b${m[1]!.replace(/\$/g, "\\$")}\\b`, "g");
-        const uses = sources.reduce((n, s) => n + (s.match(word)?.length ?? 0), 0);
-        if (uses < 2) unused.push(`${rel(file)}: ${m[1]}`);
-      }
+    for (const file of production.filter((f) => /\/src\/(components|hooks|lib|server)\//.test(f))) {
+      unused.push(...unusedExports(file, sources));
     }
-    expect(unused).toEqual([]);
+    expect(unused.filter((entry) => !entry.startsWith(`${rel(WAITS_FOR_SIGN_IN)}: `))).toEqual([]);
   });
 
-  it("lists a module as prepared only while it exists and nothing imports it", () => {
-    for (const file of PREPARED) {
-      expect(existsSync(file), `${rel(file)} is listed as prepared but doesn't exist`).toBe(true);
-      expect(imported.has(file), `${rel(file)} is imported now: take it off PREPARED`).toBe(false);
-    }
+  it("keeps the sign-in exception only while something in that one file waits", () => {
+    const sources = production.map((f) => readFileSync(f, "utf8"));
+    expect(imported.has(WAITS_FOR_SIGN_IN), "the client must be imported by the app").toBe(true);
+    // Only what the sign-in will check may wait: the scopes it asks for.
+    expect(unusedExports(WAITS_FOR_SIGN_IN, sources)).toEqual([`${rel(WAITS_FOR_SIGN_IN)}: AVAILABILITY_SCOPES`]);
   });
 
   it("every environment variable the app reads is in the src/env.js schema", () => {

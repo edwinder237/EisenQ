@@ -6,6 +6,7 @@ import { refuseErased } from "~/server/account-erasure";
 import { encrypt, decrypt } from "~/server/crypto";
 import { NOT_CONFIGURED, icalFeedStatus, secretStatus, type SecretStatus } from "~/lib/secret-status";
 import { mcpResourceUrl, mcpSettingsUpdateSchema, mcpUpdateToSet, normalizeMcpSettings } from "~/server/mcp-settings";
+import { soclePersonFor } from "~/server/socle-connection";
 
 const MAX_FEEDS = 10;
 
@@ -72,6 +73,9 @@ export async function GET() {
         autoArchiveCompleted: doc?.autoArchiveCompleted ?? false,
         // The AI connectors tab shows the address to paste into an AI app.
         mcpConnectorUrl: mcpResourceUrl(),
+        // Availability's beta: whether this account is offered it (one is),
+        // and whether a Socle token is saved. Never the token.
+        socle: { offered: soclePersonFor(userId) !== null, connected: !!doc?.socleRefreshTokenEnc },
         // The daily counter is internal; everything else feeds the AI connectors tab.
         mcp: (({ writes: _writes, ...rest }) => rest)(normalizeMcpSettings(doc?.mcp)),
       },

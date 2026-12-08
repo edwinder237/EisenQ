@@ -196,6 +196,11 @@ export interface UserSettings {
   // One entry per browser connected through /connect-extension. An array so that
   // connecting a second browser doesn't silently disconnect the first.
   captureTokens?: CaptureToken[];
+  // Socle's Availability (docs/integrations/socle-availability.md): the
+  // person's refresh token from Socle's sign-in, AES-256-GCM encrypted. Read
+  // only by the server (~/server/socle-connection.ts), never sent to the
+  // browser and never logged. "Disconnect Socle" removes it.
+  socleRefreshTokenEnc?: string;
   // AI connectors (MCP). Absent until the user first saves the AI connectors
   // tab; readers fill in defaults with normalizeMcpSettings().
   mcp?: McpSettings;
