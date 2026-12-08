@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { availabilityStatus, removeAvailability } from "~/server/availability";
+import { addToAvailability, availabilityStatus, removeAvailability } from "~/server/availability";
 import { TROUBLE_TEXT, answer, availabilityCaller, troubleResponse } from "~/server/availability-http";
 import { sessionUserId } from "~/server/session";
 
@@ -20,6 +20,25 @@ export async function GET() {
     return answer({ ...status, ...(status.trouble ? { error: TROUBLE_TEXT[status.trouble] } : {}) });
   } catch {
     return NextResponse.json({ error: "Couldn't load Availability" }, { status: 500 });
+  }
+}
+
+/**
+ * POST /api/socle/availability → { added }
+ *
+ * "Add me to Availability": registers the person in Socle's Availability with
+ * their time zone only, and only when Socle has no such person. `added` is
+ * false when Socle already had them: nothing was written. Only the signed-in
+ * owner's own press reaches this.
+ */
+export async function POST() {
+  const caller = availabilityCaller(await sessionUserId());
+  if (caller instanceof NextResponse) return caller;
+  try {
+    const result = await addToAvailability(caller.userId, caller.personId);
+    return result.kind === "ok" ? answer({ added: result.added }) : troubleResponse("add-to-availability", result);
+  } catch {
+    return NextResponse.json({ error: "Couldn't add you to Availability" }, { status: 500 });
   }
 }
 

@@ -30,7 +30,7 @@ export const TROUBLE_TEXT: Record<TroubleCode, string> = {
   "too-many-calendars": "Socle already holds 2 Google accounts for you. Disconnect one first.",
   "calendars-full": "Socle can't take another calendar right now.",
   "calendars-not-set-up": "Calendars aren't set up in Socle yet.",
-  "not-registered": "Socle doesn't have you yet. Connect a calendar first.",
+  "not-registered": "Socle doesn't have you yet. Press \"Add me to Availability\", or connect a calendar, first.",
   "sign-in-refused": "The sign-in to Socle was cancelled. Nothing was connected.",
   "sign-in-failed": "The sign-in to Socle didn't finish. Start again.",
   "not-listed": "Socle doesn't list EisenQ for Availability yet. Nothing was connected.",

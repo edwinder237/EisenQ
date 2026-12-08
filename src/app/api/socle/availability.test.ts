@@ -64,6 +64,7 @@ const routes = {
     ),
   disconnectSocle: async () => (await import("~/app/api/socle/connection/route")).DELETE(),
   remove: async () => (await import("~/app/api/socle/availability/route")).DELETE(),
+  addMe: async () => (await import("~/app/api/socle/availability/route")).POST(),
   connectSocle: async () => (await import("~/app/api/socle/connect/route")).POST(),
   /** The return from Socle's sign-in: its query, and the cookie the browser sends back. */
   callback: async (query = "code=made-up-code&state=made-up", sealed?: string) =>
@@ -81,6 +82,7 @@ const everyRoute = [
   routes.disconnectCalendar,
   routes.disconnectSocle,
   routes.remove,
+  routes.addMe,
   routes.connectSocle,
   routes.callback,
 ];
@@ -152,7 +154,7 @@ describe("while EisenQ's client on Socle's sign-in isn't set up", () => {
   });
 
   it("answers every action 503, and calls nothing", async () => {
-    for (const route of [routes.free, routes.connect, routes.disconnectCalendar, routes.remove, routes.connectSocle]) {
+    for (const route of [routes.free, routes.connect, routes.disconnectCalendar, routes.remove, routes.addMe, routes.connectSocle]) {
       const res = await route();
       expect(res.status).toBe(503);
       expect(await json(res)).toEqual({ error: "Socle's sign-in isn't set up in EisenQ yet.", code: "sign-in-not-ready" });
@@ -311,6 +313,53 @@ describe("Disconnect Socle", () => {
       type: "about:blank",
       requestId: REQUEST_ID,
     });
+  });
+});
+
+describe("Add me to Availability", () => {
+  it("registers the person from the server, with their own token, and tells the page it did", async () => {
+    const socle = fakeSocle({ [`GET ${PEOPLE}`]: "problem.404.person-not-found", [`PUT ${PEOPLE}`]: "person.200" });
+    const res = await routes.addMe();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await json(res)).toEqual({ added: true });
+    expect(socle.keys()).toEqual([`GET ${PEOPLE}`, `PUT ${PEOPLE}`]);
+    expect(socle.calls.every((call) => call.authorization === `Bearer ${ACCESS}`)).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing for a person Socle already has", async () => {
+    const socle = fakeSocle({ [`GET ${PEOPLE}`]: "person.200" });
+    expect(await json(await routes.addMe())).toEqual({ added: false });
+    expect(socle.keys()).toEqual([`GET ${PEOPLE}`]);
+  });
+
+  it("says so, and logs no ID, when Socle refuses", async () => {
+    fakeSocle({ [`GET ${PEOPLE}`]: "problem.403.insufficient-scope" });
+    const res = await routes.addMe();
+    expect(res.status).toBe(403);
+    expect(await json(res)).toMatchObject({ code: "not-allowed" });
+    const logged = everythingLogged(warn);
+    expect(logged).toContain("add-to-availability");
+    for (const secret of [ACCESS, PERSON, OWNER]) expect(logged).not.toContain(secret);
+  });
+
+  it("tells the page whether Socle has the person, so the button shows only when it doesn't", async () => {
+    fakeSocle({ [`GET ${PEOPLE}/sources`]: "problem.404.person-not-found" });
+    expect(await json(await routes.status())).toMatchObject({ connected: true, registered: false });
+    fakeSocle({ [`GET ${PEOPLE}/sources`]: "sources.200" });
+    expect(await json(await routes.status())).toMatchObject({ connected: true, registered: true });
+  });
+
+  it("is what Ask Socle points to when Socle doesn't have the person, without registering them", async () => {
+    const socle = fakeSocle({ [QUERY]: "problem.404.person-not-found" });
+    const res = await routes.free();
+    expect(res.status).toBe(409);
+    expect(await json(res)).toEqual({
+      error: 'Socle doesn\'t have you yet. Press "Add me to Availability", or connect a calendar, first.',
+      code: "not-registered",
+    });
+    expect(socle.keys()).toEqual([QUERY]);
   });
 });
 
