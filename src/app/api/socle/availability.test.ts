@@ -52,6 +52,7 @@ const slot = (value: string) => ({ params: Promise.resolve({ slot: value }) });
 const routes = {
   status: async () => (await import("~/app/api/socle/availability/route")).GET(),
   free: async () => (await import("~/app/api/socle/availability/free/route")).POST(),
+  busy: async () => (await import("~/app/api/socle/availability/busy/route")).POST(),
   connect: async (n = "1", body: unknown = { expectedEmail: ADDRESS }) =>
     (await import("~/app/api/socle/availability/calendars/[slot]/connect/route")).POST(
       jsonRequest(`/api/socle/availability/calendars/${n}/connect`, "POST", body),
@@ -78,6 +79,7 @@ const routes = {
 const everyRoute = [
   routes.status,
   routes.free,
+  routes.busy,
   routes.connect,
   routes.disconnectCalendar,
   routes.disconnectSocle,
@@ -154,7 +156,7 @@ describe("while EisenQ's client on Socle's sign-in isn't set up", () => {
   });
 
   it("answers every action 503, and calls nothing", async () => {
-    for (const route of [routes.free, routes.connect, routes.disconnectCalendar, routes.remove, routes.addMe, routes.connectSocle]) {
+    for (const route of [routes.free, routes.busy, routes.connect, routes.disconnectCalendar, routes.remove, routes.addMe, routes.connectSocle]) {
       const res = await route();
       expect(res.status).toBe(503);
       expect(await json(res)).toEqual({ error: "Socle's sign-in isn't set up in EisenQ yet.", code: "sign-in-not-ready" });
@@ -467,6 +469,23 @@ describe("connected to Socle", () => {
     const refused = await routes.free();
     expect(refused.status).toBe(409);
     expect(await json(refused)).toMatchObject({ code: "sign-in-again" });
+  });
+
+  it("answers Task Planning's busy time, with nothing logged, and says so when Socle can't be asked", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const socle = fakeSocle({ [QUERY]: "entity-free.available.200" });
+    const res = await routes.busy();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await json(res)).toMatchObject({ known: true, busy: [{ reason: "busy", calendar: 1 }] });
+    expect(socle.keys()).toEqual([QUERY]);
+    for (const spy of [log, warn]) expect(spy).not.toHaveBeenCalled();
+
+    fakeSocle({ [QUERY]: "problem.404.person-not-found" });
+    const missing = await routes.busy();
+    expect(missing.status).toBe(409);
+    expect(await json(missing)).toMatchObject({ code: "not-registered" });
+    expect(everythingLogged(warn)).not.toContain(PERSON);
   });
 
   it("refreshes the tokens when they're about to end, and logs nothing of it", async () => {

@@ -12,6 +12,7 @@ import {
   removeAvailability,
   startConnectSocle,
   whenFree,
+  busyAhead,
 } from "~/server/availability";
 import { socleConnection } from "~/server/socle-connection";
 import { resetFakeDb, userSettingsCollection } from "~/test/fake-db";
@@ -512,6 +513,59 @@ describe("When am I free?", () => {
     fakeSocle({ [QUERY]: "entity-free.available.200" });
     await whenFree(OWNER, PERSON, now);
     expect(await stored()).toBe(before);
+  });
+});
+
+describe("Task Planning's busy time", () => {
+  it("asks the same one question, about the next 13 days: inside what Socle reads of a calendar", async () => {
+    const socle = fakeSocle({ [QUERY]: "entity-free.available.200" });
+    await busyAhead(OWNER, PERSON, now);
+    expect(socle.keys()).toEqual([QUERY]);
+    expect(socle.calls[0]!.body).toEqual({
+      entity: { kind: "person", id: PERSON },
+      window: { start: "2026-06-02T13:00:00Z", end: "2026-06-15T13:00:00Z" },
+      durationMinutes: 15,
+    });
+  });
+
+  it("answers what isn't free, with its calendar's number and nothing of the event", async () => {
+    fakeSocle({ [QUERY]: "entity-free.available.200" });
+    expect(await busyAhead(OWNER, PERSON, now)).toEqual({
+      kind: "ok",
+      busy: {
+        from: "2026-06-02T09:00:00-04:00",
+        to: "2026-06-02T17:00:00-04:00",
+        known: true,
+        busy: [{ reason: "busy", start: "2026-06-02T10:00:00-04:00", end: "2026-06-02T12:00:00-04:00", calendar: 1 }],
+        lastReadAt: "2026-06-02T09:05:00-04:00",
+      },
+    });
+  });
+
+  it("hands over the stretch Socle can't tell about, so it's never drawn as free", async () => {
+    fakeSocle({ [QUERY]: "entity-free.unknown.200" });
+    expect(await busyAhead(OWNER, PERSON, now)).toMatchObject({
+      kind: "ok",
+      busy: {
+        known: false,
+        busy: [{ reason: "unknown_calendar_disconnected", start: "2026-06-02T09:00:00-04:00", end: "2026-06-02T17:00:00-04:00", calendar: 2 }],
+      },
+    });
+  });
+
+  it("says to connect again, or to connect a calendar first, as When am I free? does", async () => {
+    fakeSocle({ [QUERY]: "problem.401.invalid-token" });
+    expect(await busyAhead(OWNER, PERSON, now)).toMatchObject({ kind: "trouble", code: "sign-in-again" });
+    fakeSocle({ [QUERY]: "problem.404.person-not-found" });
+    expect(await busyAhead(OWNER, PERSON, now)).toMatchObject({ kind: "trouble", code: "not-registered" });
+  });
+
+  it("keeps nothing of the answer, and registers or removes nobody", async () => {
+    const before = await stored();
+    const socle = fakeSocle({ [QUERY]: "entity-free.available.200" });
+    await busyAhead(OWNER, PERSON, now);
+    expect(await stored()).toBe(before);
+    expect(socle.keys()).toEqual([QUERY]);
   });
 });
 

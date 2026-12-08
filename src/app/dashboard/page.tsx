@@ -20,6 +20,8 @@ import { createMockNotificationsApi, getNotificationsMode, liveNotificationsApi,
 import type { DeriveInput } from "~/lib/notifications/derive";
 import { REMINDER_LEAD_LABELS, type NotificationPreferences, type NotificationTarget } from "~/lib/notifications/types";
 import { PlanningGrid } from "~/components/PlanningGrid";
+import { useSocleBusy } from "~/hooks/useSocleBusy";
+import { busyEvents, busyNote, cantTellAt } from "~/lib/planner-busy";
 import type { AssistantRunView } from "~/lib/delegate-prototype";
 import { hasWeekdays, hoursLabel, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
 import { isScheduledOn, nextScheduledDay } from "~/lib/routine";
@@ -685,9 +687,18 @@ export default function HomePage() {
   const [calendarGroups, setCalendarGroups] = useState<CalendarGroup[]>([]);
   const [calendarLoading, setCalendarLoading] = useState(false);
   // Flattened iCal events (with source calendar name) for the viewed Task Planning range
-  type PlanningEvent = CalendarEvent & { calendar: string };
+  type PlanningEvent = CalendarEvent & { calendar: string; blocks?: boolean };
   const [planningEvents, setPlanningEvents] = useState<PlanningEvent[]>([]);
   const [planningLoading, setPlanningLoading] = useState(false);
+  // With Socle's Availability connected, its busy time is Task Planning's calendar,
+  // and the feeds' events are the detail on top of it.
+  const socleBusy = useSocleBusy(isCalendarDrawerOpen, socleOffer.connected);
+  const socleBusyAnswer = socleBusy.answer;
+  const plannerEvents = useMemo<PlanningEvent[]>(
+    () => (socleBusyAnswer ? [...planningEvents, ...busyEvents(socleBusyAnswer.busy, planningEvents)] : planningEvents),
+    [planningEvents, socleBusyAnswer],
+  );
+  const plannerCantTell = useCallback((at: Date) => cantTellAt(socleBusyAnswer, at), [socleBusyAnswer]);
 
   // Weather widget state
   const [weatherLocation, setWeatherLocation] = useState("Montreal, Quebec");
@@ -1006,11 +1017,12 @@ export default function HomePage() {
   const getEventsForDate = (date: Date) => {
     const dayStart = startOfDay(date).getTime();
     const dayEnd = endOfDay(date).getTime();
-    return planningEvents
+    return plannerEvents
       .filter(ev => {
         const s = new Date(ev.start).getTime();
         const e = new Date(ev.end).getTime();
-        return s <= dayEnd && e >= dayStart;
+        // An event that ends at midnight belongs to the day before, not to this one.
+        return s <= dayEnd && (e > dayStart || s >= dayStart);
       })
       .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
   };
@@ -4451,7 +4463,7 @@ export default function HomePage() {
                         : `${format(selectedDate, "EEE MMM d")} – ${format(addDays(selectedDate, 1), "EEE MMM d")}`)}
                       {calendarView === "week" && `${format(startOfWeek(selectedDate), "MMM d")} - ${format(endOfWeek(selectedDate), "MMM d, yyyy")}`}
                       {calendarView === "month" && format(selectedDate, "MMMM yyyy")}
-                      {planningLoading && <Loader2 className="w-4 h-4 animate-spin text-[var(--muted)]" />}
+                      {(planningLoading || socleBusy.loading) && <Loader2 className="w-4 h-4 animate-spin text-[var(--muted)]" />}
                     </h3>
                     {isToday(selectedDate) && (calendarView === "day" || calendarView === "grid") && (
                       <span className="text-xs text-[var(--accent)] font-medium">Today</span>
@@ -4467,6 +4479,23 @@ export default function HomePage() {
                     <ChevronRight className="w-5 h-5" />
                   </button>
                 </div>
+
+                {socleOffer.connected && (
+                  <p
+                    role={socleBusy.trouble || (socleBusyAnswer && !socleBusyAnswer.known) ? "alert" : undefined}
+                    className="text-xs text-center text-[var(--muted)] -mt-2 mb-4"
+                  >
+                    {busyNote(socleBusy, icalFeeds.length > 0)}
+                    {!socleBusy.loading && (
+                      <>
+                        {" · "}
+                        <button type="button" onClick={socleBusy.askAgain} className="underline hover:text-[var(--ink)]">
+                          Ask again
+                        </button>
+                      </>
+                    )}
+                  </p>
+                )}
 
                 {/* My Day View */}
                 {calendarView === "day" && (() => {
@@ -4616,10 +4645,11 @@ export default function HomePage() {
                     </div>
                     <PlanningGrid
                       days={Array.from({ length: gridDays }, (_, i) => addDays(startOfDay(selectedDate), i))}
-                      events={planningEvents}
+                      events={plannerEvents}
                       tasks={tasks}
                       goals={goals}
-                      loading={planningLoading && icalFeeds.length > 0}
+                      loading={(planningLoading && icalFeeds.length > 0) || socleBusy.loading}
+                      cantTell={socleOffer.connected ? plannerCantTell : undefined}
                       onSchedule={scheduleTaskAt}
                       onOpenTask={openCalendarTaskForEdit}
                       onCreateAt={openCalendarTaskForCreateAt}

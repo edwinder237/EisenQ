@@ -26,6 +26,8 @@ export interface GridEvent {
   end: string;
   allDay: boolean;
   calendar: string;
+  /** An all-day event that takes the day (Socle's busy time): nothing in it is offered as free. */
+  blocks?: boolean;
 }
 
 interface Props<T extends PlanTask> {
@@ -34,6 +36,8 @@ interface Props<T extends PlanTask> {
   tasks: T[];
   goals: PlanGoal[];
   loading?: boolean;
+  /** Why a time can't be called free on the calendar's word (Socle can't tell), or null when it can. */
+  cantTell?: (at: Date) => string | null;
   onSchedule: (task: T, start: Date, duration: number) => void | Promise<void>;
   onOpenTask: (task: T) => void;
   onCreateAt: (start: Date) => void;
@@ -120,6 +124,7 @@ export function PlanningGrid<T extends PlanTask>({
   tasks,
   goals,
   loading,
+  cantTell,
   onSchedule,
   onOpenTask,
   onCreateAt,
@@ -217,6 +222,7 @@ export function PlanningGrid<T extends PlanTask>({
 
   const freeMinutes = useMemo(() => {
     if (!picker) return 0;
+    if (allDayByDay[picker.day]?.some((ev) => ev.blocks)) return 0;
     let free = DAY_MIN - picker.minute;
     for (const b of blocksByDay[picker.day] ?? []) {
       if (b.completed) continue;
@@ -224,7 +230,8 @@ export function PlanningGrid<T extends PlanTask>({
       if (b.startMin > picker.minute) free = Math.min(free, b.startMin - picker.minute);
     }
     return free;
-  }, [picker, blocksByDay]);
+  }, [picker, blocksByDay, allDayByDay]);
+  const unsure = pickerStart && cantTell ? cantTell(pickerStart) : null;
 
   const { suggested, schedule, doFirst } = useMemo(() => {
     if (!pickerStart) return { suggested: [], schedule: [], doFirst: [] };
@@ -507,7 +514,11 @@ export function PlanningGrid<T extends PlanTask>({
                   <div>
                     <div className="font-semibold">{format(pickerStart, "EEE h:mm a")}</div>
                     <div className="text-xs text-[var(--muted)]">
-                      {freeMinutes > 0 ? `${formatMinutes(freeMinutes)} free` : "Overlaps something already booked"}
+                      {freeMinutes <= 0
+                        ? (unsure ?? "Overlaps something already booked")
+                        : unsure
+                          ? `${unsure} · ${formatMinutes(freeMinutes)} open on this grid`
+                          : `${formatMinutes(freeMinutes)} free`}
                     </div>
                   </div>
                   <button type="button" onClick={() => setPicker(null)} className="p-1 rounded hover:bg-[var(--hover)] text-[var(--ink3)]" aria-label="Close">
