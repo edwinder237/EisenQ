@@ -70,7 +70,7 @@ link, then sends the whole page to it. Socle sends the page back to the dashboar
 | --- | --- | --- |
 | `SOCLE_API_URL` | Socle's address. Already set, for notifications | Vercel |
 | `SOCLE_AVAILABILITY_ACCOUNT` | Marc's EisenQ account: his Clerk user ID (`user_…`). The one account that sees the beta | Vercel. **Marc sets it** |
-| `SOCLE_OWNER_PERSON_ID` | Marc's Contacts person ID, a UUID: who he is in Availability. EisenQ has no Contacts access, so it can't look it up | Vercel and 1Password. **Marc sets it.** Never in the repository, a test, an issue, a log or a chat |
+| `SOCLE_OWNER_PERSON_ID` | Marc's Contacts person ID, a UUID: who he is in Availability (his answer on edwinder237/socle#304). EisenQ never calls Contacts: it only holds and sends the ID. For the made-up first try, a random UUID that exists nowhere | Vercel and 1Password. **Marc sets it.** Never in the repository, a test, an issue, a log or a chat |
 | `SOCLE_CALENDAR_ADAPTER` | The calendar source's adapter name. Written once, in `src/env.js`, as its default. If Socle changes how it reads calendars, only this value changes. A test fails if the name appears anywhere else | `src/env.js`; Vercel only to override |
 | `SETTINGS_ENCRYPTION_KEY` | Already there. Encrypts the refresh token, like every other credential EisenQ stores | Vercel and 1Password, already |
 | Socle's OAuth client ID and secret | *Not added yet.* The shared client says how they're named | Vercel and 1Password, once Socle sends them |

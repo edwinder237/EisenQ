@@ -41,9 +41,11 @@ the contract with SHA-256 `e854fd78…a5529e`.
 
 ## Questions for Socle's owner
 
-1. **Which ID stands for the person?** Answered by the owner: his own Contacts person ID,
-   kept as the server setting `SOCLE_OWNER_PERSON_ID`. EisenQ has no Contacts scope and
-   asks for none.
+1. **Which ID stands for the person?** Answered by the owner on edwinder237/socle#304: his
+   own Contacts person ID, kept as the server setting `SOCLE_OWNER_PERSON_ID`. EisenQ never
+   calls Contacts: it only holds and sends the ID. Legal's two terms apply: he enters it
+   himself, never through a chat, an issue or a log, and if he deletes that contact he
+   removes his availability the same day. The made-up first try uses a random ID.
 2. **No group.** The guide's checklist puts a made-up person in a group. Query 1 needs none,
    so EisenQ plans to make none. Is that fine for the check?
 3. **The same name twice.** EisenQ's notifications key may already go by `eisenq`. If a
