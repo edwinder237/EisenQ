@@ -94,6 +94,18 @@ describe("the rules, in the code", () => {
     expect(panel).not.toMatch(/client_secret|code_verifier|refresh_token|access_token/i);
   });
 
+  it("says legal's words, as reviewed on edwinder237/socle#297 (E11)", () => {
+    expect(panel).toContain(
+      "Socle is disconnected, but EisenQ couldn't disconnect your calendars first: Socle no longer accepts its token. If a calendar was connected, Socle may still be reading it. To stop that today, remove the access in your Google Account (Security → Your connections to third-party apps & services). Then connect Socle again and disconnect it here, or, if that doesn't work, delete it in Socle by its runbook.",
+    );
+    expect(panel).toContain(
+      "Before you delete your EisenQ account, press this, then Disconnect Socle. Press it the same day, too, if you ever delete your own contact in Socle.",
+    );
+    expect(panel).toContain(
+      "Calendars you connected before stay in Socle until you disconnect them here or remove the access in your Google Account.",
+    );
+  });
+
   it("leaves the page to connect: no popup, no timer, nothing kept in the browser", () => {
     expect(panel).toContain("window.location.assign(");
     expect(panel).not.toMatch(/window\.open|target="_blank"/);

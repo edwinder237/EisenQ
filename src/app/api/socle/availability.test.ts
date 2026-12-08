@@ -170,7 +170,7 @@ describe("while EisenQ's client on Socle's sign-in isn't set up", () => {
   });
 
   it("lets Disconnect Socle delete EisenQ's copy of the tokens, with no call", async () => {
-    expect(await json(await routes.disconnectSocle())).toEqual({ calendarsDisconnected: false });
+    expect(await json(await routes.disconnectSocle())).toEqual({ calendarsDisconnected: false, revoked: false });
     expect(await connected()).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -277,15 +277,16 @@ describe("Disconnect Socle", () => {
     const socle = fakeSocle({ [SOURCES[0]]: noContent, [SOURCES[1]]: noContent });
     const res = await routes.disconnectSocle();
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ calendarsDisconnected: true });
+    expect(await json(res)).toEqual({ calendarsDisconnected: true, revoked: true });
     expect(socle.keys()).toEqual(SOURCES);
     expect(socle.revoked).toEqual([REFRESH]);
     const doc = (await userSettingsCollection.findOne({ userId: OWNER })) as Record<string, unknown>;
     expect(doc).not.toHaveProperty("socleTokensEnc");
     expect(doc.mcp).toBeDefined();
     // Pressed again, it's still done, and Socle isn't called.
-    expect(await json(await routes.disconnectSocle())).toEqual({ calendarsDisconnected: true });
+    expect(await json(await routes.disconnectSocle())).toEqual({ calendarsDisconnected: true, revoked: false });
     expect(socle.calls).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("keeps the tokens and answers 409 when Socle refuses a calendar's delete for another reason", async () => {
@@ -301,8 +302,15 @@ describe("Disconnect Socle", () => {
     fakeSocle({ [SOURCES[0]]: "problem.401.invalid-token" });
     const res = await routes.disconnectSocle();
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ calendarsDisconnected: false });
+    expect(await json(res)).toEqual({ calendarsDisconnected: false, revoked: true });
     expect(await connected()).toBe(false);
+    // A fixed line says the calendars were left, with the status, the type and the request ID only.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("[socle-availability] disconnect-socle-calendars-left", {
+      status: 401,
+      type: "about:blank",
+      requestId: REQUEST_ID,
+    });
   });
 });
 

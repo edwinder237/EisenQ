@@ -83,7 +83,9 @@ const REASONS: Record<string, string> = {
 const reasonLabel = (reason: string) => REASONS[reason] ?? "Not available";
 
 const CALENDARS_LEFT =
-  "Socle is disconnected, but EisenQ couldn't disconnect your calendars first: Socle no longer accepts its tokens. If a calendar was connected, connect Socle again and disconnect it here.";
+  "Socle is disconnected, but EisenQ couldn't disconnect your calendars first: Socle no longer accepts its token. If a calendar was connected, Socle may still be reading it. To stop that today, remove the access in your Google Account (Security → Your connections to third-party apps & services). Then connect Socle again and disconnect it here, or, if that doesn't work, delete it in Socle by its runbook.";
+
+const NOT_REVOKED = "Socle is disconnected. Socle's sign-in didn't confirm that the token was revoked.";
 
 const SOCLE_FAILURES: Record<string, string> = {
   not_set_up: "Socle's sign-in isn't set up in EisenQ yet. Nothing was connected.",
@@ -264,9 +266,13 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
         toast.error(await errorOf(res, "Couldn't disconnect Socle."));
         return;
       }
-      const { calendarsDisconnected } = (await res.json().catch(() => ({}))) as { calendarsDisconnected?: unknown };
+      const { calendarsDisconnected, revoked } = (await res.json().catch(() => ({}))) as {
+        calendarsDisconnected?: unknown;
+        revoked?: unknown;
+      };
       if (calendarsDisconnected === false) setNotice(CALENDARS_LEFT);
-      else toast.success("Socle disconnected");
+      else if (revoked === true) toast.success("Socle disconnected, and its token revoked");
+      else setNotice(NOT_REVOKED);
       setAnswer(null);
       setConnecting(null);
       await load();
@@ -372,7 +378,7 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
               </button>
               <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
                 {status.signInReady
-                  ? "You'll sign in to Socle on its own page, then come back here. Your EisenQ login doesn't change."
+                  ? "You'll sign in to Socle on its own page, then come back here. Your EisenQ login doesn't change. Calendars you connected before stay in Socle until you disconnect them here or remove the access in your Google Account."
                   : "Not available yet: Socle's sign-in isn't set up in EisenQ. Your EisenQ login doesn't change."}
               </p>
               {connectError && <p role="alert" className="text-[12.5px] mt-2" style={{ color: "var(--tag-fg)" }}>{connectError}</p>}
@@ -498,7 +504,7 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
       {status?.connected && status.calendars && (
         <Section title="Remove my availability from Socle">
           <p className={NOTE} style={{ color: "var(--muted)" }}>
-            Socle deletes you from Availability: your working hours, your calendars&apos; busy time and its access to them. Your contact isn&apos;t touched. Do this before you delete your EisenQ account, and the same day if you ever delete your own contact in Socle.
+            Socle deletes you from Availability: your working hours, your calendars&apos; busy time and its access to them. Your contact isn&apos;t touched. Before you delete your EisenQ account, press this, then Disconnect Socle. Press it the same day, too, if you ever delete your own contact in Socle.
           </p>
           <button type="button" onClick={() => void removeAvailability()} disabled={busy} className={`${QUIET} mt-3`} style={{ ...QUIET_STYLE, color: "var(--tag-fg)" }}>
             Remove my availability

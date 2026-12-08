@@ -316,6 +316,16 @@ export async function removeAvailability(
   return troubleFrom(deleted);
 }
 
+export interface DisconnectedSocle {
+  kind: "ok";
+  /** False only when Socle no longer takes the tokens: they're gone, and a calendar may still be read. */
+  calendarsDisconnected: boolean;
+  /** Whether Socle's sign-in answered that the refresh token is revoked. */
+  revoked: boolean;
+  /** Why the calendars weren't disconnected: all a route may log. */
+  log?: Trouble["log"];
+}
+
 /** The failures a second try can't fix: there are no tokens, or Socle no longer takes them. */
 const TOKEN_NO_USE: readonly TroubleCode[] = ["not-connected", "sign-in-again", "not-allowed"];
 
@@ -326,21 +336,23 @@ const TOKEN_NO_USE: readonly TroubleCode[] = ["not-connected", "sign-in-again", 
  *
  * - Socle can't be reached, or fails: the tokens stay and the person tries
  *   again, so a calendar is never left being read behind a deleted token.
- * - Socle no longer takes the tokens: no later try can work, so they're
- *   deleted anyway and the answer says the calendars weren't disconnected.
+ * - Socle no longer takes the tokens (still refused after the shared
+ *   client's one refresh and one more try, or 403): no later try can work, so
+ *   they're revoked and deleted anyway, and the answer says the calendars
+ *   weren't disconnected.
  */
 export async function disconnectSocle(
   userId: string,
   personId: string,
-): Promise<{ kind: "ok"; calendarsDisconnected: boolean } | Trouble> {
+): Promise<DisconnectedSocle | Trouble> {
   // No tokens saved: nothing to disconnect.
-  if (!(await socleConnection.connected(userId))) return { kind: "ok", calendarsDisconnected: true };
+  if (!(await socleConnection.connected(userId))) return { kind: "ok", calendarsDisconnected: true, revoked: false };
   const opened = open(userId);
   if (isTrouble(opened)) {
     if (opened.code !== "sign-in-not-ready") return opened;
     // The sign-in isn't set up here, so Socle can't be told: only EisenQ's copy goes.
     await socleConnection.forget(userId);
-    return { kind: "ok", calendarsDisconnected: false };
+    return { kind: "ok", calendarsDisconnected: false, revoked: false };
   }
 
   let failed: Trouble | null = null;
@@ -352,8 +364,9 @@ export async function disconnectSocle(
   }
   if (failed && !TOKEN_NO_USE.includes(failed.code)) return failed;
 
-  await opened.session.signOut();
-  return { kind: "ok", calendarsDisconnected: !failed };
+  // Always through the shared client's sign-out: revoked, then erased.
+  const { revoked } = await opened.session.signOut();
+  return { kind: "ok", calendarsDisconnected: !failed, revoked, ...(failed?.log ? { log: failed.log } : {}) };
 }
 
 /**

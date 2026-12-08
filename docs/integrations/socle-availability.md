@@ -99,8 +99,10 @@ the status and fixed words for the step, such as `sign-in-exchange-refused`.
   the two calendar sources), then revokes the refresh token at Socle's sign-in and deletes
   EisenQ's tokens (Marc, 2026-12-08). If Socle can't be reached, nothing is deleted and the
   person tries again, so no calendar is left being read behind deleted tokens. One
-  exception: when Socle no longer takes the tokens, no later try can work, so they're
-  deleted anyway and the screen says the calendars weren't disconnected.
+  exception: when Socle no longer takes the tokens (still refused after one refresh and one
+  more try, or a 403), no later try can work, so they're revoked and deleted anyway. The
+  screen then says the calendars weren't disconnected, and how to stop them in the Google
+  Account. The screen also says whether Socle's sign-in confirmed the revoke.
 - **Remove my availability from Socle** deletes the person in Availability, with their
   calendars' busy time and Socle's access to them. It can't be undone. Only the owner's own
   press does it, after a confirmation: no other action, and nothing automatic, calls it.
@@ -169,7 +171,11 @@ The "no leftovers" test's exception for `socle-availability.ts` is gone: nothing
    fixes the two contract gaps (#299).
 5. **Merge and deploy** this pull request. Until step 3 is done it changes nothing anyone
    sees.
-6. **A made-up first try** (legal's E3): a random ID that exists nowhere, no calendar.
+6. **A made-up first try** (legal's E3): a fresh random ID that exists nowhere, the time
+   zone only, no calendar. It needs the "Add me to Availability" press, which isn't built.
+   Marc presses it, then "Ask Socle", "Remove my availability" and "Disconnect Socle". The
+   results go on edwinder237/socle#297: statuses, problem types, the name and scopes from
+   `whoami`, and whether the sign-out was confirmed. Never an ID.
 7. **Live test with Marc.** *Stop: this touches his real calendars, so only with his yes at
    the time, and by his own hand (legal's E4).* Connect Socle, connect a calendar, ask
    "when am I free?", and check the answer against his calendar.
@@ -178,18 +184,24 @@ Nothing here costs money on EisenQ's side: no new provider, no new paid service.
 
 ## Legal's conditions, and where the beta stands
 
-From legal's review on edwinder237/socle#297, which read the first version, before the beta.
+From legal's two reviews on edwinder237/socle#297. The first read the prep. The second
+(2026-12-08) read the beta at commit `2daddbf`, before the sign-in: every difference is
+acceptable, E1 to E8 still apply, and E9 to E12 are new.
 
 | # | In short | The beta |
 | --- | --- | --- |
 | E1 | Owner only, by a server setting | **Met.** Two settings; either unset, nobody sees it |
 | E2 | The client as requested: confidential, PKCE, one Production redirect URI, four scopes | **Met on EisenQ's side.** PKCE (S256), the secret sent server to server only, the four scopes, and the one redirect URI `https://www.eisenq.app/api/socle/callback`. Creating the client is Marc's and Socle's part |
-| E3 | A made-up first try, ending with `DELETE /people/{id}` | **Partly.** A random UUID in `SOCLE_OWNER_PERSON_ID` gives the made-up person, and "Remove my availability" is the delete. But the beta registers a person only when a calendar is connected, so with no calendar there's nobody to ask about yet |
+| E3 | A made-up first try: a fresh random ID, the time zone only, no calendar, ending with `DELETE /people/{id}` | **Not met yet.** The beta registers a person only when a calendar is connected, so the try has nobody to ask about. Legal's choice (option A): one press, such as "Add me to Availability", that registers the person with the time zone only, never over one Socle has. **Not built: it's a new button, so it waits for Marc's word.** A real calendar on a made-up ID is not acceptable as the try |
 | E4 | Marc connects by his own hand, and reports what Google's page showed | Marc's. The screen tells him when to press Cancel |
 | E5 | Keeps, sends and logs no more than the note says. `no-store` on answers and links. Tests prove what a log line holds | **Met.** `src/server/availability.test.ts` checks every recorded problem; `src/app/api/socle/availability.test.ts` checks the routes |
 | E6 | Made-up test data only | **Met** |
-| E7 | Revoke the refresh token on sign-out and at account deletion. "Remove my availability from Socle" before deleting the account | **Partly.** "Disconnect Socle" revokes the refresh token at Socle's sign-in. "Remove" is built, and the screen says to press it before deleting the account. Account deletion erases the tokens with the rest, so nobody can use them, but it doesn't revoke them at Socle's sign-in: the owner presses "Disconnect Socle" first |
-| E8 | The note replaced by legal's text. No `/privacy` section for the beta | **Met,** with the beta's differences listed under it |
+| E7 | Revoke the refresh token on sign-out and at account deletion. "Remove my availability from Socle" before deleting the account | **Met, by legal's second review:** "Disconnect Socle" signs out through the shared client (E10), and the screen says to press "Remove", then "Disconnect Socle", before deleting the account. Account deletion itself erases the tokens and doesn't revoke them: accepted while the owner is the only person |
+| E8 | The note replaced by legal's text. No `/privacy` section for the beta | **Met,** with the differences under it in legal's own wording, and what changed since under that |
+| E9 | A 401 counts as "Socle no longer takes the token" only after one refresh and one more try. Unreachable, a failed refresh and a 429 mean "try again": nothing is deleted | **Met.** Every call goes through the shared client's `request()` |
+| E10 | "Disconnect Socle" ends with the shared client's `signOut()` (revoke, then erase), never an erase alone. Report once whether the first sign-out answered "revoked" | **Met,** with two cases listed in the privacy note where nothing can be revoked. The screen says whether the revoke was confirmed, so Marc can report it |
+| E11 | The screen's words, as legal wrote them | **Met.** A test holds them word for word |
+| E12 | The person ID setting: entered by Marc himself, Production only, Sensitive, and 1Password. A fresh random UUID for the try, his Contacts person ID only at step 7. Removed by him when the beta ends | Marc's |
 
 ## Not in the beta
 
@@ -210,7 +222,8 @@ From legal's review on edwinder237/socle#297, which read the first version, befo
   and secret and Socle lists the client.
 - **The made-up first try has nobody to ask about.** A person is registered only when a
   calendar is connected, so with no calendar "Ask Socle" answers "Socle doesn't have you
-  yet". The try still checks the sign-in, `whoami`, the screen and "Disconnect Socle".
+  yet". Legal's answer is the "Add me to Availability" press (E3). Until Marc says to build
+  it, the try can only check the sign-in, `whoami`, the screen and "Disconnect Socle".
 
 - **Query 1 or query 3.** The beta uses query 1 (`entity-free`). If the live test shows it
   answers `unknown` for the whole window when only part can't be read, query 3 with one

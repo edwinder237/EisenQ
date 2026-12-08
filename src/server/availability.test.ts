@@ -445,7 +445,7 @@ describe("Disconnect Socle", () => {
       return noContent();
     };
     const socle = fakeSocle({ [SOURCES[0]]: disconnected, [SOURCES[1]]: disconnected });
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true, revoked: true });
     expect(socle.keys()).toEqual(SOURCES);
     expect(tokensSaved).toEqual([true, true]);
     expect(socle.revoked).toEqual([REFRESH]);
@@ -453,15 +453,22 @@ describe("Disconnect Socle", () => {
     expect(await userSettingsCollection.findOne({ userId: OWNER })).not.toHaveProperty("socleTokensEnc");
   });
 
-  it("deletes the tokens even when Socle's sign-in doesn't take the revocation", async () => {
+  it("deletes the tokens even when Socle's sign-in doesn't take the revocation, and says it wasn't confirmed", async () => {
     fakeSocle({ [SOURCES[0]]: noContent, [SOURCES[1]]: noContent }, { revoke: () => new Response(null, { status: 503 }) });
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true, revoked: false });
     expect(await connected()).toBe(false);
+  });
+
+  it("keeps the tokens on a 429 too: try again, and nothing is deleted", async () => {
+    const socle = fakeSocle({ [SOURCES[0]]: "problem.429.too-many-refused" });
+    expect(await disconnectSocle(OWNER, PERSON)).toMatchObject({ kind: "trouble", code: "socle-unreachable" });
+    expect(socle.revoked).toEqual([]);
+    expect(await connected()).toBe(true);
   });
 
   it("counts a calendar that was never connected, or a person Socle doesn't have, as done", async () => {
     fakeSocle({ [SOURCES[0]]: "problem.404.person-not-found", [SOURCES[1]]: "problem.404.person-not-found" });
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true, revoked: true });
     expect(await connected()).toBe(false);
   });
 
@@ -473,21 +480,28 @@ describe("Disconnect Socle", () => {
     expect(await connected()).toBe(true);
     // The next press finishes it.
     fakeSocle({ [SOURCES[0]]: "problem.404.person-not-found", [SOURCES[1]]: noContent });
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true, revoked: true });
     expect(await connected()).toBe(false);
   });
 
-  it("deletes tokens Socle no longer takes, and says the calendars weren't disconnected", async () => {
-    // Refused after one refresh: the newer refresh token is the one revoked.
+  it("revokes and deletes tokens Socle no longer takes, and says the calendars weren't disconnected, with why to log", async () => {
+    // A 401 counts only after one refresh and one more try: the newer refresh token is the one revoked.
     const refused = fakeSocle({ [SOURCES[0]]: "problem.401.invalid-token" });
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: false });
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({
+      kind: "ok",
+      calendarsDisconnected: false,
+      revoked: true,
+      log: { status: 401, type: "about:blank", requestId: REQUEST_ID },
+    });
+    expect(refused.tokenCalls).toHaveLength(1);
     expect(refused.keys()).toEqual([SOURCES[0], SOURCES[0]]);
     expect(refused.revoked).toEqual([NEW_REFRESH]);
     expect(await connected()).toBe(false);
 
     await seedSocleTokens(OWNER);
+    // After a 403 the refresh token may still work at Socle's sign-in: revoked before it's erased.
     const forbidden = fakeSocle({ [SOURCES[0]]: "problem.403.insufficient-scope" });
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: false });
+    expect(await disconnectSocle(OWNER, PERSON)).toMatchObject({ kind: "ok", calendarsDisconnected: false, revoked: true, log: { status: 403 } });
     // It stops at the first refusal.
     expect(forbidden.keys()).toEqual([SOURCES[0]]);
     expect(forbidden.revoked).toEqual([REFRESH]);
@@ -497,21 +511,22 @@ describe("Disconnect Socle", () => {
   it("deletes the tokens and says the calendars weren't disconnected once the refresh token is refused", async () => {
     await seedSocleTokens(OWNER, { expiresAt: Date.now() - 1000 });
     const socle = fakeSocle({}, { token: () => json({ error: "invalid_grant" }, 400) });
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: false });
+    // Nothing is left to revoke: Socle's sign-in refused that refresh token itself.
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: false, revoked: false });
     expect(socle.calls).toEqual([]);
     expect(await connected()).toBe(false);
   });
 
   it("deletes EisenQ's copy and calls nothing while the sign-in isn't set up here", async () => {
     testEnv.SOCLE_OAUTH_CLIENT_ID = undefined;
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: false });
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: false, revoked: false });
     expect(await connected()).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("has nothing to do without tokens", async () => {
     await socleConnection.forget(OWNER);
-    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: true, revoked: false });
     expect(fetch).not.toHaveBeenCalled();
   });
 });
