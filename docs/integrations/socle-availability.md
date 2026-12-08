@@ -43,6 +43,7 @@ keeps none of it.
 | Comes back from Google | The dashboard, at `?settings=availability&availability_connect=connected`, `refused` or `failed` | Nothing more: the screen opens and reads the sources again |
 | **Disconnect**, on a calendar | `DELETE /api/socle/availability/calendars/{1 or 2}` | `DELETE …/sources/calendar-{n}` |
 | **Ask Socle**, under "When am I free?" | `POST /api/socle/availability/free` | `POST /queries/entity-free`: one question, from now to 7 days ahead, stretches of 15 minutes or more |
+| Opens **Task Planning**, or presses "Ask again" there | `POST /api/socle/availability/busy` | `POST /queries/entity-free`: the same one question, from now to 13 days ahead. At most once an hour, unless "Ask again" is pressed |
 | **Disconnect Socle** | `DELETE /api/socle/connection` | `DELETE …/sources/calendar-1` and `…/calendar-2` first. Then the refresh token is revoked at Socle's sign-in, and EisenQ deletes its tokens |
 | **Remove my availability**, after a confirmation | `DELETE /api/socle/availability` | `DELETE /people/{id}` |
 
@@ -93,6 +94,16 @@ the status and fixed words for the step, such as `sign-in-exchange-refused`.
 - **"Can't tell" is never shown as free.** When a calendar is disconnected or stale, Socle
   answers `unknown`. The screen says "Can't tell", why, and lists nothing as free.
 - **No timers.** EisenQ asks Socle when the screen opens and when a button is pressed.
+- **Task Planning uses Socle's busy time** once Socle is connected (Marc, 2026-12-08). All
+  four views (day, grid, week, month) show it, and the grid's "free" count is worked out
+  from it. Socle gives busy time only, so a block reads "Busy", with "Calendar 1" or
+  "Calendar 2". Calendar feeds (iCal) are an optional extra: a feed's event has a name, so
+  where one covers the same time, the named event is shown and Socle's "Busy" isn't drawn
+  twice. Busy time that fills a day reads "Busy all day" and nothing that day counts as
+  free. What Socle can't tell about is drawn as "Can't tell", never left looking free.
+  Past 13 days ahead, and when Socle couldn't be asked, the grid says so and doesn't say
+  "free". EisenQ asks when Task Planning opens, and again only after an hour or when "Ask
+  again" is pressed. The answer stays in the open page's memory.
 - **Add me to Availability** is the first part of "Connect calendar", by itself: it
   registers the person with the time zone only, no calendar and no working hours, and only
   when Socle has no such person. Only the person's own press does it. Opening the screen and
@@ -148,6 +159,7 @@ preview deployment can't sign in, since the client lists that one address.
 | `src/server/availability.ts` | What each button does |
 | `src/server/availability-http.ts`, `src/server/socle-sign-in-cookie.ts` and `src/app/api/socle/` | The routes |
 | `src/components/SocleAvailabilityPanel.tsx` | The screen |
+| `src/lib/planner-busy.ts`, `src/hooks/useSocleBusy.ts` | Task Planning: Socle's busy time as blocks, on top of the feeds' events, and when it's asked for |
 | `src/test/fake-socle-availability.ts` | The tests' Socle and sign-in server. No network |
 
 ## Socle's shared client: the copy
@@ -213,7 +225,9 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 
 - **Working hours.** The person is registered with a time zone only. If Marc already has
   working hours in Socle, they stay as they are.
-- **Suggesting a time on a task.** "When am I free?" lives on the Availability screen only.
+- **Suggesting a time on a task from Socle's answer.** Task Planning shows Socle's busy
+  time and counts free time around it. Its task suggestions are EisenQ's own plain rules,
+  as before.
 - **Account deletion calling Socle.** Deleting the EisenQ account erases the tokens with the
   rest. It doesn't revoke them, disconnect the calendars or delete the person: the owner
   presses "Remove my availability" and "Disconnect Socle" first (legal's E7). "Remove" is

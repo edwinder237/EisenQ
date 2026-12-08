@@ -82,6 +82,21 @@ export interface FreeAnswer {
   lastReadAt: string | null;
 }
 
+/** Busy time for Task Planning: what isn't free in the days ahead, and whether Socle could tell. */
+export interface BusyAhead {
+  from: string;
+  to: string;
+  /** False when Socle can't tell for some of it (a calendar is disconnected or stale). */
+  known: boolean;
+  /**
+   * What isn't free: busy time, and the stretches Socle can't tell about, whose
+   * reason starts with "unknown" and which are never shown as free. `calendar`
+   * is 1 or 2 when a calendar is behind it. Never a title: Socle reads busy time only.
+   */
+  busy: { start: string; end: string; reason: string; calendar: CalendarSlot | null }[];
+  lastReadAt: string | null;
+}
+
 export interface AvailabilityDeps {
   /** The clock, for tests. */
   now?: () => Date;
@@ -91,6 +106,13 @@ export interface AvailabilityDeps {
 const SOCLE_CLIENT_NAME = "eisenq";
 
 const WINDOW_DAYS = 7;
+// Socle reads a calendar 14 days ahead, and a window past what it has read
+// answers "can't tell". One day short, so the newest read always covers it.
+const PLANNER_DAYS = 13;
+/** The reasons Task Planning draws as busy time. Working hours and notice periods aren't events. */
+const PLANNER_REASONS: readonly string[] = ["busy", "time_off", "at_capacity"];
+/** Socle's reasons for "can't tell" all start this way (unknown_calendar_disconnected, unknown_calendar_stale…). */
+const cantTell = (reason: string) => reason.startsWith("unknown");
 const SHORTEST_STRETCH_MINUTES = 15;
 const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
@@ -296,6 +318,36 @@ export async function whenFree(
   personId: string,
   deps: AvailabilityDeps = {},
 ): Promise<{ kind: "ok"; answer: FreeAnswer } | Trouble> {
+  return askFree(userId, personId, WINDOW_DAYS, deps);
+}
+
+/**
+ * Task Planning's busy time: the same one question, for the next 13 days.
+ * Asked when the person opens Task Planning, at most once an hour (the page
+ * sees to that), handed to the page and kept nowhere.
+ */
+export async function busyAhead(
+  userId: string,
+  personId: string,
+  deps: AvailabilityDeps = {},
+): Promise<{ kind: "ok"; busy: BusyAhead } | Trouble> {
+  const asked = await askFree(userId, personId, PLANNER_DAYS, deps);
+  if (asked.kind !== "ok") return asked;
+  const { from, to, status, conflicts, lastReadAt } = asked.answer;
+  const busy = conflicts.filter((conflict) => PLANNER_REASONS.includes(conflict.reason) || cantTell(conflict.reason));
+  // "Can't tell" with no stretch named is "can't tell" for all of it.
+  if (status === "unknown" && !busy.some((conflict) => cantTell(conflict.reason))) {
+    busy.push({ reason: "unknown", start: from, end: to, calendar: null });
+  }
+  return { kind: "ok", busy: { from, to, known: !busy.some((conflict) => cantTell(conflict.reason)), busy, lastReadAt } };
+}
+
+async function askFree(
+  userId: string,
+  personId: string,
+  days: number,
+  deps: AvailabilityDeps,
+): Promise<{ kind: "ok"; answer: FreeAnswer } | Trouble> {
   const opened = open(userId);
   if (isTrouble(opened)) return opened;
   const { client } = opened;
@@ -303,7 +355,7 @@ export async function whenFree(
   const instant = (date: Date) => `${date.toISOString().slice(0, 19)}Z`;
   const asked = await client.whenFree(personId, {
     start: instant(now),
-    end: instant(new Date(now.getTime() + WINDOW_DAYS * 24 * 60 * 60 * 1000)),
+    end: instant(new Date(now.getTime() + days * 24 * 60 * 60 * 1000)),
     durationMinutes: SHORTEST_STRETCH_MINUTES,
   });
   if (asked.kind !== "ok") {
