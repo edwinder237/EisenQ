@@ -1,0 +1,11 @@
+{
+  "origin": "The guide's example (Calendars, step 2). The link is made up and leads nowhere",
+  "status": 200,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  },
+  "body": {
+    "url": "https://sign-in.example/connect?state=made-up-and-leads-nowhere",
+    "expiresAt": "2026-06-02T13:20:00Z"
+  }
+}

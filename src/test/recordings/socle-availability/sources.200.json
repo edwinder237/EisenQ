@@ -1,0 +1,25 @@
+{
+  "origin": "Built from the contract's schema (AvailabilitySourcesList)",
+  "status": 200,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  },
+  "body": {
+    "sources": [
+      {
+        "id": "calendar-1",
+        "adapter": "nylas",
+        "hardness": "hard",
+        "status": "connected",
+        "lastSyncedAt": "2026-06-02T13:05:00Z"
+      },
+      {
+        "id": "calendar-2",
+        "adapter": "nylas",
+        "hardness": "hard",
+        "status": "disconnected",
+        "lastSyncedAt": "2026-05-30T08:00:00Z"
+      }
+    ]
+  }
+}

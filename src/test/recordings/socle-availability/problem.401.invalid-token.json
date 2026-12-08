@@ -1,0 +1,16 @@
+{
+  "origin": "Built from the contract's schema (Problem) and the guide's Errors table",
+  "status": 401,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72",
+    "content-type": "application/problem+json",
+    "www-authenticate": "Bearer error=\"invalid_token\""
+  },
+  "body": {
+    "type": "about:blank",
+    "title": "Unauthorized",
+    "status": 401,
+    "detail": "The credential wasn't accepted.",
+    "requestId": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  }
+}

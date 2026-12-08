@@ -1,0 +1,49 @@
+{
+  "origin": "Built from the contract's schema (AvailabilityEntityFreeAnswer)",
+  "status": 200,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  },
+  "body": {
+    "window": {
+      "start": "2026-06-02T09:00:00-04:00",
+      "end": "2026-06-02T17:00:00-04:00"
+    },
+    "durationMinutes": 60,
+    "result": {
+      "entity": {
+        "kind": "person",
+        "id": "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c"
+      },
+      "status": "available",
+      "reasons": [],
+      "matchedRole": null,
+      "free": [
+        {
+          "start": "2026-06-02T09:00:00-04:00",
+          "end": "2026-06-02T10:00:00-04:00"
+        },
+        {
+          "start": "2026-06-02T12:00:00-04:00",
+          "end": "2026-06-02T17:00:00-04:00"
+        }
+      ],
+      "conflicts": [
+        {
+          "reason": "busy",
+          "start": "2026-06-02T10:00:00-04:00",
+          "end": "2026-06-02T12:00:00-04:00",
+          "sourceId": "calendar-1",
+          "overridable": false,
+          "overridden": false
+        }
+      ],
+      "capacity": {
+        "total": 1,
+        "used": 0
+      },
+      "confidence": "high",
+      "lastSynced": "2026-06-02T09:05:00-04:00"
+    }
+  }
+}

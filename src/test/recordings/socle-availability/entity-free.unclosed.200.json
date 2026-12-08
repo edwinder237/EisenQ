@@ -1,0 +1,8 @@
+{
+  "origin": "Made up: a streamed answer that stops before its JSON closes (the guide, Calling Socle)",
+  "status": 200,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  },
+  "raw": "{\"window\":{\"start\":\"2026-06-02T09:00:00-04:00\",\"end\":\"2026-06-02T17:00:00-04:00\"},\"durationMinutes\":60,\"result\":{\"entity\":{\"kind\":\"person\""
+}

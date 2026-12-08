@@ -1,0 +1,22 @@
+{
+  "origin": "The guide's example (Calling Socle), word for word",
+  "status": 400,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72",
+    "content-type": "application/problem+json"
+  },
+  "body": {
+    "type": "about:blank",
+    "title": "Bad Request",
+    "status": 400,
+    "detail": "The request has invalid fields.",
+    "requestId": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72",
+    "errors": [
+      {
+        "in": "body",
+        "pointer": "/start",
+        "detail": "invalid_timestamp"
+      }
+    ]
+  }
+}

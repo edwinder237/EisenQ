@@ -7,9 +7,10 @@ const compat = new FlatCompat({
 
 export default tseslint.config(
   {
-		// The copy of Socle's bell is Socle's code, checked by its own tests and
-		// SHA256SUMS, and never edited here (src/vendor/socle-bell/VERSION).
-		ignores: ['.next', 'src/vendor/socle-bell/**']
+		// The copies of Socle's bell and of its shared client are Socle's code,
+		// checked by their own tests and SHA256SUMS, and never edited here
+		// (src/vendor/socle-bell/VERSION, src/vendor/socle-client/VERSION).
+		ignores: ['.next', 'src/vendor/socle-bell/**', 'src/vendor/socle-client/**']
 	},
   ...compat.extends("next/core-web-vitals"),
   {

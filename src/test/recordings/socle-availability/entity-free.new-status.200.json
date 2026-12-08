@@ -1,0 +1,36 @@
+{
+  "origin": "Made up: a status the contract doesn't list, to prove it's refused",
+  "status": 200,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  },
+  "body": {
+    "window": {
+      "start": "2026-06-02T09:00:00-04:00",
+      "end": "2026-06-02T17:00:00-04:00"
+    },
+    "durationMinutes": 60,
+    "result": {
+      "entity": {
+        "kind": "person",
+        "id": "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c"
+      },
+      "status": "probably_free",
+      "reasons": [],
+      "matchedRole": null,
+      "free": [
+        {
+          "start": "2026-06-02T09:00:00-04:00",
+          "end": "2026-06-02T17:00:00-04:00"
+        }
+      ],
+      "conflicts": [],
+      "capacity": {
+        "total": 1,
+        "used": 0
+      },
+      "confidence": null,
+      "lastSynced": null
+    }
+  }
+}

@@ -15,6 +15,12 @@ Developer documentation for everything EisenQ connects to. The user guide is the
 | [Gemini](gemini.md) | What-to-wear line; capture deadlines | `geminiApiKeyEnc` | `/api/weather` (POST), `/api/capture/deadline` | Clerk session / capture token | Gemini API |
 | [Notifications email](../notifications/README.md) | The daily notifications email, through Socle | `notifications`, `notificationDigest` (plain) | `/api/notifications/*`, `/api/cron/notifications-digest` | Clerk session; `CRON_SECRET` (cron) | Socle (`SOCLE_API_URL`, `SOCLE_API_KEY`), server-side |
 
+**Beta, one account:** [Socle's Availability](socle-availability.md), "when am I free?". Shown only to the account
+`SOCLE_AVAILABILITY_ACCOUNT` names. Routes: `/api/socle/availability` (and under it), `/api/socle/connect`,
+`/api/socle/callback`, `/api/socle/connection`. Stores `socleTokensEnc` (the person's tokens from Socle's own sign-in).
+The sign-in and the refresh are Socle's shared client, copied into `src/vendor/socle-client`. "Connect Socle" stays off
+until `SOCLE_OAUTH_CLIENT_ID` and `SOCLE_OAUTH_CLIENT_SECRET` are set.
+
 The capture extension has its own design document: [`../chrome-extension-capture-design.md`](../chrome-extension-capture-design.md).
 
 ## Conventions every integration follows

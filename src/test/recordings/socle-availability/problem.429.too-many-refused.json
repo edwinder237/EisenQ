@@ -1,0 +1,16 @@
+{
+  "origin": "Built from the contract's schema (Problem); the contract lists 429 on every route",
+  "status": 429,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72",
+    "content-type": "application/problem+json",
+    "retry-after": "30"
+  },
+  "body": {
+    "type": "about:blank",
+    "title": "Too Many Requests",
+    "status": 429,
+    "detail": "Too many refused credentials from this address recently.",
+    "requestId": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  }
+}

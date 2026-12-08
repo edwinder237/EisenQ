@@ -45,6 +45,17 @@ const imported = new Set(
 const entryPoint = (f: string) =>
   /\/(page|layout|route|manifest|middleware)\.tsx?$/.test(f) || f === join(SRC, "env.js") || f === join(SRC, "middleware.ts");
 
+/** The functions and constants a file exports that no production code uses. */
+function unusedExports(file: string, sources: string[]): string[] {
+  const unused: string[] = [];
+  for (const m of readFileSync(file, "utf8").matchAll(/^export\s+(?:async\s+)?(?:function\*?|const)\s+([A-Za-z_$][\w$]*)/gm)) {
+    const word = new RegExp(`\\b${m[1]!.replace(/\$/g, "\\$")}\\b`, "g");
+    const uses = sources.reduce((n, s) => n + (s.match(word)?.length ?? 0), 0);
+    if (uses < 2) unused.push(`${rel(file)}: ${m[1]}`);
+  }
+  return unused;
+}
+
 describe("no leftovers", () => {
   it("every module is imported by the app", () => {
     const unused = production.filter((f) => f.startsWith(SRC) && !entryPoint(f) && !imported.has(f)).map(rel);
@@ -55,12 +66,7 @@ describe("no leftovers", () => {
     const sources = production.map((f) => readFileSync(f, "utf8"));
     const unused: string[] = [];
     for (const file of production.filter((f) => /\/src\/(components|hooks|lib|server)\//.test(f))) {
-      const text = readFileSync(file, "utf8");
-      for (const m of text.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const)\s+([A-Za-z_$][\w$]*)/gm)) {
-        const word = new RegExp(`\\b${m[1]!.replace(/\$/g, "\\$")}\\b`, "g");
-        const uses = sources.reduce((n, s) => n + (s.match(word)?.length ?? 0), 0);
-        if (uses < 2) unused.push(`${rel(file)}: ${m[1]}`);
-      }
+      unused.push(...unusedExports(file, sources));
     }
     expect(unused).toEqual([]);
   });

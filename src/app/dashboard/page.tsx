@@ -14,6 +14,7 @@ import { SocleBell } from "~/vendor/socle-bell";
 import { BELL_APPEARANCE, BELL_LABELS, BELL_MARK_DONE_TYPES } from "~/components/notifications-bell-theme";
 import { bellFooterText } from "~/lib/notifications/footer";
 import { NotificationsSettings, notificationPrefsEqual } from "~/components/NotificationsSettings";
+import { SocleAvailabilityPanel, availabilityReturnFrom, type AvailabilityReturn } from "~/components/SocleAvailabilityPanel";
 import { ReminderPicker } from "~/components/ReminderPicker";
 import { createMockNotificationsApi, getNotificationsMode, liveNotificationsApi, type NotificationsMode } from "~/lib/notifications/client";
 import type { DeriveInput } from "~/lib/notifications/derive";
@@ -426,9 +427,10 @@ const SETTINGS_SECTIONS = [
   { id: "integrations", label: "Integrations" },
 ] as const;
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
-type IntegrationView = "ai" | "assistant" | "gemini" | "calendar" | "cashfold" | "myndlist";
+type IntegrationView = "ai" | "assistant" | "gemini" | "calendar" | "cashfold" | "myndlist" | "socle";
 // Where each integration's "Help" link lands on /help/integrations.
-const INTEGRATION_HELP_ANCHOR: Record<IntegrationView, string> = {
+// Availability ("socle") has none: it's a beta, offered to one account.
+const INTEGRATION_HELP_ANCHOR: Record<Exclude<IntegrationView, "socle">, string> = {
   ai: "ai-connectors",
   assistant: "assistant",
   gemini: "gemini",
@@ -452,6 +454,7 @@ const INTEGRATION_TITLES: Record<IntegrationView, string> = {
   calendar: "Calendar feeds",
   cashfold: "CashFold",
   myndlist: "Myndlist",
+  socle: "Availability",
 };
 
 // "yyyy-MM-dd" → local Date (avoids the UTC shift of new Date("2026-07-28"))
@@ -614,6 +617,11 @@ export default function HomePage() {
   // Which integration's page is open in Settings → Integrations; null shows the list.
   const [integrationView, setIntegrationView] = useState<IntegrationView | null>(null);
   const [integrationCategory, setIntegrationCategory] = useState<IntegrationCategory>("all");
+  // Availability's beta (Socle): whether this account is offered it and has
+  // connected Socle, and how the person came back from Google's sign-in.
+  const [socleOffer, setSocleOffer] = useState({ offered: false, connected: false });
+  const [socleReturn, setSocleReturn] = useState<AvailabilityReturn | null>(null);
+  const setSocleConnected = useCallback((connected: boolean) => setSocleOffer((o) => (o.connected === connected ? o : { ...o, connected })), []);
   const [financeApiUrl, setFinanceApiUrl] = useState("");
   const [financeKey, setFinanceKey] = useState<SecretStatus>(NOT_CONFIGURED);
   const [draftFinanceUrl, setDraftFinanceUrl] = useState("");
@@ -1104,7 +1112,18 @@ export default function HomePage() {
       try {
         const res = await fetch("/api/settings");
         if (!res.ok) return;
-        const data = (await res.json()) as { geminiApiKey?: SecretStatus; icalFeeds?: SecretStatus[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: SecretStatus; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: SecretStatus; anthropicApiKey?: SecretStatus; mcp?: unknown };
+        const data = (await res.json()) as { geminiApiKey?: SecretStatus; icalFeeds?: SecretStatus[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: SecretStatus; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: SecretStatus; anthropicApiKey?: SecretStatus; mcp?: unknown; socle?: { offered?: boolean; connected?: boolean } };
+        if (data.socle?.offered) {
+          setSocleOffer({ offered: true, connected: data.socle.connected === true });
+          // Back from a sign-in (Socle's own, or Google's for a calendar) with
+          // its outcome. Read it, take it out of the address, and open the screen.
+          const returned = availabilityReturnFrom(new URLSearchParams(window.location.search));
+          if (returned) {
+            window.history.replaceState(null, "", window.location.pathname);
+            setSocleReturn(returned);
+            setSettingsSection("integrations"); setIntegrationView("socle"); setIsSettingsOpen(true);
+          }
+        }
         if (data.mcp) {
           const mcp = mcpConfigFrom(data.mcp);
           setMcpConfig(mcp);
@@ -7449,7 +7468,7 @@ export default function HomePage() {
       )}
 
       {/* Settings Modal */}
-      <Dialog.Root open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
+      <Dialog.Root open={isSettingsOpen} onOpenChange={(open) => { setIsSettingsOpen(open); if (!open) setSocleReturn(null); }}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40" style={{ background: "var(--overlay)" }} />
           <Dialog.Content
@@ -7459,7 +7478,7 @@ export default function HomePage() {
             <div className="shrink-0 flex items-center justify-between" style={{ padding: "18px 24px", borderBottom: "1px solid var(--line2)" }}>
               <Dialog.Title style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[22px]">Settings</Dialog.Title>
               <div className="flex items-center gap-3">
-              {settingsSection === "integrations" && integrationView && (
+              {settingsSection === "integrations" && integrationView && integrationView !== "socle" && (
                 <a href={`/help/integrations#${INTEGRATION_HELP_ANCHOR[integrationView]}`} target="_blank" rel="noopener noreferrer"
                   className="text-[12.5px] hover:underline" style={{ color: "var(--accent)" }}>
                   Help
@@ -7496,6 +7515,8 @@ export default function HomePage() {
                   { id: "assistant", cat: "ai", name: "Claude assistant", desc: "Prioritization suggestions inside EisenQ, on your Claude key.", status: anthropicKey.configured ? "Connected" : "Not set up", on: anthropicKey.configured },
                   { id: "gemini", cat: "ai", name: "Google Gemini", desc: "What-to-wear line and deadline suggestions for captures.", status: geminiKey.configured ? "Connected" : "Not set up", on: geminiKey.configured },
                   { id: "calendar", cat: "calendar", name: "Calendar feeds", desc: "Today's events from Google, Apple or Outlook calendars.", status: icalFeeds.length ? `${icalFeeds.length} feed${icalFeeds.length === 1 ? "" : "s"}` : "Not set up", on: icalFeeds.length > 0 },
+                  // A beta, listed for the one account it's offered to.
+                  ...(socleOffer.offered ? [{ id: "socle" as const, cat: "calendar" as const, name: "Availability (beta)", desc: "When you're free, from your Google calendars, through Socle.", status: socleOffer.connected ? "Connected" : "Not connected", on: socleOffer.connected }] : []),
                   { id: "cashfold", cat: "finance", name: "CashFold", desc: "Payments due today, above the Priority Matrix.", status: financeApiUrl ? "Connected" : "Not set up", on: !!financeApiUrl },
                   { id: "myndlist", cat: "tools", name: "Myndlist", desc: "Reusable checklists to attach to tasks.", status: myndlistApiUrl ? "Connected" : "Not set up", on: !!myndlistApiUrl },
                   { id: "extension", cat: "tools", name: "Chrome extension", desc: "Turn any page, selection or Gmail thread into a task.", status: "Set up ↗", on: false },
@@ -7894,6 +7915,9 @@ export default function HomePage() {
 
               {settingsSection === "integrations" && integrationView === "ai" && (
                 <AiConnectorsPanel draft={draftMcp} onChange={setDraftMcp} savedEnabled={mcpConfig.enabled} />
+              )}
+              {settingsSection === "integrations" && integrationView === "socle" && socleOffer.offered && (
+                <SocleAvailabilityPanel returned={socleReturn} onConnectionChange={setSocleConnected} />
               )}
               </div>
             </div>

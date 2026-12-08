@@ -30,18 +30,16 @@ export interface SocleConfig {
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
- * Socle's address and EisenQ's key, or null (notifications off). The address
- * must be https; http only to this machine, and only in development, so the
- * key never travels in clear text.
+ * Socle's address, without a trailing slash, or null. It must be https; http
+ * only to this machine, and only in development, so no credential travels in
+ * clear text. Shared by every module that calls Socle.
  */
-export function socleConfigFrom(source: {
+export function socleApiUrlFrom(source: {
   SOCLE_API_URL?: string;
-  SOCLE_API_KEY?: string;
   NODE_ENV?: string;
-}): SocleConfig | null {
+}): string | null {
   const rawUrl = source.SOCLE_API_URL?.trim();
-  const apiKey = source.SOCLE_API_KEY?.trim();
-  if (!rawUrl || !apiKey) return null;
+  if (!rawUrl) return null;
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -52,10 +50,22 @@ export function socleConfigFrom(source: {
   const development = source.NODE_ENV === "development";
   const allowed = local ? development && (url.protocol === "http:" || url.protocol === "https:") : url.protocol === "https:";
   if (!allowed) {
-    warnOnce("[socle] SOCLE_API_URL must be https (http://localhost only in development). Notifications are off.");
+    warnOnce("[socle] SOCLE_API_URL must be https (http://localhost only in development). Nothing reaches Socle.");
     return null;
   }
-  return { apiUrl: rawUrl.replace(/\/+$/, ""), apiKey };
+  return rawUrl.replace(/\/+$/, "");
+}
+
+/** Socle's address and EisenQ's key, or null (notifications off). */
+export function socleConfigFrom(source: {
+  SOCLE_API_URL?: string;
+  SOCLE_API_KEY?: string;
+  NODE_ENV?: string;
+}): SocleConfig | null {
+  const apiKey = source.SOCLE_API_KEY?.trim();
+  if (!apiKey) return null;
+  const apiUrl = socleApiUrlFrom(source);
+  return apiUrl ? { apiUrl, apiKey } : null;
 }
 
 let warned = false;
@@ -152,7 +162,8 @@ const CHANNELS: readonly SocleChannel[] = ["email", "in_app"];
 // The bell session is opaque and passed on as it is; this only bounds it.
 const SESSION_MAX = 8192;
 
-async function problemFrom(res: Response): Promise<SocleProblem> {
+/** A problem answer, read without its words: the status, the type's last segment and the fields at fault. */
+export async function problemFrom(res: Response): Promise<SocleProblem> {
   let type = "unknown";
   let pointers: string[] = [];
   try {
@@ -183,7 +194,8 @@ async function problemFrom(res: Response): Promise<SocleProblem> {
   };
 }
 
-function unreachable(err: unknown): SocleUnreachable {
+/** A call that got no answer. */
+export function unreachable(err: unknown): SocleUnreachable {
   const name = err instanceof Error ? err.name : "";
   return {
     kind: "unreachable",

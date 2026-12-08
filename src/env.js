@@ -21,6 +21,34 @@ export const env = createEnv({
     // socleConfigFrom() in src/server/socle.ts turns notifications off otherwise.
     SOCLE_API_URL: z.string().url().optional(),
     SOCLE_API_KEY: z.string().optional(),
+    // Socle's Availability (docs/integrations/socle-availability.md): the
+    // adapter name EisenQ sends when it registers a calendar source. The one
+    // place that name is written. If Socle changes how it reads calendars,
+    // only this value changes: set the variable, or change the default here.
+    SOCLE_CALENDAR_ADAPTER: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{0,31}$/, "SOCLE_CALENDAR_ADAPTER must be a short lowercase word")
+      .default("nylas"),
+    // Availability's beta, for one person (the same document). Both must be
+    // set, or nobody is offered it. SOCLE_AVAILABILITY_ACCOUNT: the one
+    // EisenQ account that sees it, as its Clerk user ID. SOCLE_OWNER_PERSON_ID:
+    // that person's ID in Socle's Availability, which is their Contacts person
+    // ID, typed in by hand: EisenQ has no access to Contacts. Neither is a
+    // secret, and neither is ever written in the repository, a test or a log.
+    SOCLE_AVAILABILITY_ACCOUNT: z
+      .string()
+      .regex(/^user_[A-Za-z0-9]{1,64}$/, "SOCLE_AVAILABILITY_ACCOUNT must be a Clerk user ID")
+      .optional(),
+    SOCLE_OWNER_PERSON_ID: z
+      .string()
+      .regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, "SOCLE_OWNER_PERSON_ID must be a UUID")
+      .optional(),
+    // EisenQ's own client on Socle's sign-in, for "Connect Socle". The ID is
+    // public. The secret is a secret: Vercel (Production, Sensitive) and
+    // 1Password only. It goes to Socle's sign-in and nowhere else. Either
+    // unset: "Connect Socle" stays off.
+    SOCLE_OAUTH_CLIENT_ID: z.string().regex(/^[\x21-\x7E]{1,200}$/, "SOCLE_OAUTH_CLIENT_ID must be the client's ID").optional(),
+    SOCLE_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
     CRON_SECRET: z.string().optional(),
     // The signing secret of EisenQ's Clerk webhook for "user.deleted"
     // (POST /api/webhooks/clerk). Optional: without it the route answers 404.
@@ -76,6 +104,11 @@ export const env = createEnv({
     NODE_ENV: process.env.NODE_ENV,
     SOCLE_API_URL: process.env.SOCLE_API_URL,
     SOCLE_API_KEY: process.env.SOCLE_API_KEY,
+    SOCLE_CALENDAR_ADAPTER: process.env.SOCLE_CALENDAR_ADAPTER,
+    SOCLE_AVAILABILITY_ACCOUNT: process.env.SOCLE_AVAILABILITY_ACCOUNT,
+    SOCLE_OWNER_PERSON_ID: process.env.SOCLE_OWNER_PERSON_ID,
+    SOCLE_OAUTH_CLIENT_ID: process.env.SOCLE_OAUTH_CLIENT_ID,
+    SOCLE_OAUTH_CLIENT_SECRET: process.env.SOCLE_OAUTH_CLIENT_SECRET,
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
     ACCOUNT_BACKSTOP_ERASE: process.env.ACCOUNT_BACKSTOP_ERASE,
