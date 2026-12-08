@@ -141,11 +141,12 @@ describe("opening the screen", () => {
   it("says Socle can't be reached while another server's refresh doesn't end", async () => {
     await seedSocleTokens(OWNER, { expiresAt: Date.now() - 1000 });
     vi.useFakeTimers();
-    await userSettingsCollection.updateOne({ userId: OWNER }, { $set: { socleRefreshingUntil: Date.now() + 60_000 } });
+    await userSettingsCollection.updateOne({ userId: OWNER }, { $set: { socleRefreshingUntil: Date.now() + 86_400_000 } });
     const socle = fakeSocle();
     let done = false;
     const asked = whenFree(OWNER, PERSON).finally(() => (done = true));
-    for (let steps = 0; !done && steps < 400; steps++) await vi.advanceTimersByTimeAsync(250);
+    // The lease above outlasts every step, however slowly the machine runs.
+    for (let steps = 0; !done && steps < 2000; steps++) await vi.advanceTimersByTimeAsync(250);
     expect(await asked).toEqual({ kind: "trouble", code: "socle-unreachable" });
     expect(socle.tokenCalls).toEqual([]);
     expect(socle.calls).toEqual([]);

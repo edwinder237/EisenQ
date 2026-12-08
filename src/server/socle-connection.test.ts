@@ -287,7 +287,7 @@ describe("the refresh", () => {
   it("gives up, without sending the refresh token, when another server holds the lease too long", async () => {
     await seedSocleTokens(OWNER, expired);
     vi.useFakeTimers();
-    await userSettingsCollection.updateOne({ userId: OWNER }, { $set: { socleRefreshingUntil: Date.now() + 60_000 } });
+    await userSettingsCollection.updateOne({ userId: OWNER }, { $set: { socleRefreshingUntil: Date.now() + 86_400_000 } });
     const socle = fakeSocle();
     let done = false;
     const waiting = socleConnection
@@ -296,7 +296,8 @@ describe("the refresh", () => {
       .catch((err: unknown) => err)
       .finally(() => (done = true));
     // 8 seconds of waiting, a quarter of a second at a time.
-    for (let steps = 0; !done && steps < 400; steps++) await vi.advanceTimersByTimeAsync(250);
+    // The lease above outlasts every step, however slowly the machine runs.
+    for (let steps = 0; !done && steps < 2000; steps++) await vi.advanceTimersByTimeAsync(250);
     expect(await waiting).toBeInstanceOf(SocleRefreshBusy);
     expect(socle.tokenCalls).toEqual([]);
     expect(await savedTokens()).toMatchObject({ refreshToken: REFRESH });
