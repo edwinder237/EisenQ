@@ -24,6 +24,8 @@ interface Status {
   connected: boolean;
   signInReady: boolean;
   calendars: { slot: CalendarSlot; state: CalendarState; lastReadAt: string | null }[] | null;
+  /** Whether Socle's Availability has the person. Absent when Socle couldn't be asked. */
+  registered?: boolean;
   error?: string;
 }
 interface FreeAnswer {
@@ -283,6 +285,26 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
     }
   };
 
+  // Only this button's press: never when the screen opens, never with "Ask Socle".
+  const addMe = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/socle/availability", { method: "POST" });
+      if (!res.ok) {
+        toast.error(await errorOf(res, "Couldn't add you to Availability."));
+        return;
+      }
+      const { added } = (await res.json().catch(() => ({}))) as { added?: unknown };
+      toast.success(added === false ? "Socle already had you: nothing was changed" : "You're in Socle's Availability");
+      setAskError("");
+      await load();
+    } catch {
+      toast.error("Couldn't add you to Availability.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const removeAvailability = async () => {
     const sure = await confirm({
       title: "Remove your availability from Socle?",
@@ -387,6 +409,17 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
           {status.connected && status.error && (
             <p role="alert" className="text-[12.5px] mt-2" style={{ color: "var(--tag-fg)" }}>{status.error}</p>
           )}
+        </Section>
+      )}
+
+      {status?.connected && status.registered === false && (
+        <Section title="Add me to Availability">
+          <p className={NOTE} style={{ color: "var(--muted)" }}>
+            Socle&apos;s Availability doesn&apos;t have you yet. This adds you with your time zone only: no calendar and no working hours. It never changes a person Socle already has. Connecting a calendar adds you too.
+          </p>
+          <button type="button" onClick={() => void addMe()} disabled={busy} className={`${QUIET} mt-3`} style={QUIET_STYLE}>
+            Add me to Availability
+          </button>
         </Section>
       )}
 

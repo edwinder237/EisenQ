@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  addToAvailability,
   availabilityStatus,
   connectCalendar,
   disconnectCalendar,
@@ -88,6 +89,7 @@ describe("opening the screen", () => {
     expect(await availabilityStatus(OWNER, PERSON)).toEqual({
       connected: true,
       signInReady: true,
+      registered: true,
       calendars: [
         { slot: 1, state: "connected", lastReadAt: "2026-06-02T13:05:00Z" },
         { slot: 2, state: "disconnected", lastReadAt: "2026-05-30T08:00:00Z" },
@@ -97,12 +99,21 @@ describe("opening the screen", () => {
     expect(socle.tokenCalls).toEqual([]);
   });
 
-  it("shows no calendar for a person Socle doesn't have yet", async () => {
-    fakeSocle({ [`GET ${PEOPLE}/sources`]: "problem.404.person-not-found" });
-    expect((await availabilityStatus(OWNER, PERSON)).calendars).toEqual([
+  it("shows no calendar for a person Socle doesn't have yet, says so, and registers nobody", async () => {
+    const socle = fakeSocle({ [`GET ${PEOPLE}/sources`]: "problem.404.person-not-found" });
+    const status = await availabilityStatus(OWNER, PERSON);
+    expect(status.registered).toBe(false);
+    expect(status.calendars).toEqual([
       { slot: 1, state: "none", lastReadAt: null },
       { slot: 2, state: "none", lastReadAt: null },
     ]);
+    // Opening the screen only reads.
+    expect(socle.keys()).toEqual([`GET ${PEOPLE}/sources`]);
+  });
+
+  it("doesn't say whether Socle has the person when Socle couldn't be asked", async () => {
+    fakeSocle({ [`GET ${PEOPLE}/sources`]: "problem.503.availability-unavailable" });
+    expect(await availabilityStatus(OWNER, PERSON)).not.toHaveProperty("registered");
   });
 
   it("refreshes a token that's about to end, without the person noticing", async () => {
@@ -165,6 +176,7 @@ describe("opening the screen", () => {
     expect(await connectCalendar(OWNER, PERSON, 1, ADDRESS)).toEqual(notReady);
     expect(await disconnectCalendar(OWNER, PERSON, 1)).toEqual(notReady);
     expect(await removeAvailability(OWNER, PERSON)).toEqual(notReady);
+    expect(await addToAvailability(OWNER, PERSON)).toEqual(notReady);
     expect(await startConnectSocle(OWNER)).toEqual(notReady);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -258,6 +270,72 @@ describe("Connect Socle", () => {
     fakeSocle({}, { token: () => Promise.reject(new TypeError("fetch failed")) });
     expect(await finishConnectSocle(OWNER, back("code=made-up-code"), started.sealed)).toEqual({ kind: "trouble", code: "socle-unreachable" });
     expect(await connected()).toBe(false);
+  });
+});
+
+describe("Add me to Availability", () => {
+  it("registers the person with their time zone only, when Socle has no such person", async () => {
+    const socle = fakeSocle({ [`GET ${PEOPLE}`]: "problem.404.person-not-found", [`PUT ${PEOPLE}`]: "person.200" });
+    expect(await addToAvailability(OWNER, PERSON)).toEqual({ kind: "ok", added: true });
+    expect(socle.keys()).toEqual([`GET ${PEOPLE}`, `PUT ${PEOPLE}`]);
+    // The label and the zone: no working hours, no calendar, no name.
+    expect(socle.calls[1]!.body).toEqual({ type: "person", timeZone: TZ });
+  });
+
+  it("never writes over a person Socle already has", async () => {
+    const socle = fakeSocle({ [`GET ${PEOPLE}`]: "person.200" });
+    expect(await addToAvailability(OWNER, PERSON)).toEqual({ kind: "ok", added: false });
+    expect(socle.keys()).toEqual([`GET ${PEOPLE}`]);
+  });
+
+  it("writes nothing when Socle can't say whether it has the person", async () => {
+    for (const [answer, code] of [
+      ["problem.503.availability-unavailable", "socle-unreachable"],
+      ["problem.403.insufficient-scope", "not-allowed"],
+      ["problem.401.invalid-token", "sign-in-again"],
+      ["problem.429.too-many-refused", "socle-unreachable"],
+    ] as const) {
+      await seedSocleTokens(OWNER);
+      const socle = fakeSocle({ [`GET ${PEOPLE}`]: answer });
+      expect(await addToAvailability(OWNER, PERSON), answer).toMatchObject({ kind: "trouble", code });
+      expect(socle.keys(), answer).not.toContain(`PUT ${PEOPLE}`);
+    }
+  });
+
+  it("says so when Socle refuses the registration, with only the status, the type and the request ID to log", async () => {
+    fakeSocle({ [`GET ${PEOPLE}`]: "problem.404.person-not-found", [`PUT ${PEOPLE}`]: "problem.400.invalid-fields" });
+    const result = await addToAvailability(OWNER, PERSON);
+    expect(result).toMatchObject({ kind: "trouble", code: "failed", log: { status: 400, requestId: REQUEST_ID } });
+    expect(JSON.stringify(result)).not.toContain(PERSON);
+  });
+
+  it("keeps nothing in EisenQ", async () => {
+    const before = await stored();
+    fakeSocle({ [`GET ${PEOPLE}`]: "problem.404.person-not-found", [`PUT ${PEOPLE}`]: "person.200" });
+    await addToAvailability(OWNER, PERSON);
+    expect(await stored()).toBe(before);
+  });
+
+  it("is never part of another action: opening the screen, Ask Socle, a disconnect or a removal registers nobody", async () => {
+    const socle = fakeSocle({
+      [WHOAMI]: "whoami.200",
+      [`GET ${PEOPLE}/sources`]: "problem.404.person-not-found",
+      [QUERY]: "problem.404.person-not-found",
+      [SOURCES[0]]: "problem.404.person-not-found",
+      [SOURCES[1]]: "problem.404.person-not-found",
+      [`DELETE ${PEOPLE}`]: "problem.404.person-not-found",
+    });
+    const started = await startConnectSocle(OWNER);
+    if (started.kind !== "ok") throw new Error("The sign-in didn't start.");
+    const state = new URL(started.url).searchParams.get("state")!;
+    await finishConnectSocle(OWNER, new URL(`https://www.eisenq.app/api/socle/callback?code=made-up-code&state=${state}`), started.sealed);
+    await availabilityStatus(OWNER, PERSON);
+    await whenFree(OWNER, PERSON);
+    await disconnectCalendar(OWNER, PERSON, 1);
+    await removeAvailability(OWNER, PERSON);
+    await disconnectSocle(OWNER, PERSON);
+    expect(socle.keys()).toContain(WHOAMI);
+    expect(socle.keys().some((key) => key.startsWith("PUT "))).toBe(false);
   });
 });
 

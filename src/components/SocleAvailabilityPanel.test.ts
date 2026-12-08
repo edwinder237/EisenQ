@@ -106,6 +106,18 @@ describe("the rules, in the code", () => {
     );
   });
 
+  it("adds the person to Availability on their own press only, and only shows the button when Socle doesn't have them", () => {
+    // One caller, a button's onClick: not the load, not a return from a sign-in, not "Ask Socle".
+    expect(panel.match(/addMe\(\)/g)).toHaveLength(1);
+    expect(panel).toContain("onClick={() => void addMe()}");
+    expect(panel).toContain("status?.connected && status.registered === false");
+    const posts = [...panel.matchAll(/fetch\("\/api\/socle\/availability", \{ method: "POST" \}\)/g)];
+    expect(posts).toHaveLength(1);
+    const add = panel.slice(panel.indexOf("const addMe = async"), panel.indexOf("const removeAvailability = async"));
+    expect(add).toContain('fetch("/api/socle/availability", { method: "POST" })');
+    expect(panel).toContain("time zone only: no calendar and no working hours");
+  });
+
   it("leaves the page to connect: no popup, no timer, nothing kept in the browser", () => {
     expect(panel).toContain("window.location.assign(");
     expect(panel).not.toMatch(/window\.open|target="_blank"/);

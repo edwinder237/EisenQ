@@ -65,6 +65,8 @@ export interface AvailabilityStatus {
   signInReady: boolean;
   /** Null when not connected, or when Socle couldn't be asked. */
   calendars: CalendarStatus[] | null;
+  /** Whether Socle's Availability has the person. Only present when Socle answered. */
+  registered?: boolean;
   trouble?: TroubleCode;
 }
 
@@ -175,7 +177,11 @@ export async function availabilityStatus(
   if (sources.kind !== "ok") {
     // Not registered in Socle yet: no calendar.
     if (notFound(sources, "person-not-found"))
-      return { ...base, calendars: CALENDAR_SLOTS.map((slot) => ({ slot, state: "none", lastReadAt: null })) };
+      return {
+        ...base,
+        registered: false,
+        calendars: CALENDAR_SLOTS.map((slot) => ({ slot, state: "none", lastReadAt: null })),
+      };
     const { code } = troubleFrom(sources);
     // The refresh was refused, and the tokens went with it.
     if (code === "not-connected" || code === "sign-in-again")
@@ -184,6 +190,7 @@ export async function availabilityStatus(
   }
   return {
     ...base,
+    registered: true,
     calendars: CALENDAR_SLOTS.map((slot) => {
       const source = sources.value.find((s) => s.id === sourceId(slot));
       if (!source) return { slot, state: "none", lastReadAt: null };
@@ -196,6 +203,43 @@ export async function availabilityStatus(
       return { slot, state, lastReadAt: source.lastSyncedAt ?? null };
     }),
   };
+}
+
+/**
+ * Registers the person in Socle's Availability only when Socle answers that
+ * it has no such person: the label `person` and the time zone from EisenQ's
+ * settings, nothing else. A person Socle already has is read and never
+ * written over. `added` says whether this call registered them.
+ */
+async function ensurePerson(
+  client: AvailabilityClient,
+  userId: string,
+  personId: string,
+): Promise<{ kind: "ok"; added: boolean } | Trouble> {
+  const person = await client.getPerson(personId);
+  if (person.kind === "ok") return { kind: "ok", added: false };
+  if (!notFound(person, "person-not-found")) return troubleFrom(person);
+  const registered = await client.putPerson(personId, {
+    type: PERSON_TYPE,
+    timeZone: await timeZoneOf(userId),
+  });
+  return registered.kind === "ok" ? { kind: "ok", added: true } : troubleFrom(registered);
+}
+
+/**
+ * "Add me to Availability": the first part of "Connect calendar", by itself.
+ * It registers the person with their time zone only (no calendar, no working
+ * hours), and only when Socle has no such person. Only the person's own
+ * press calls it: never opening the screen, never "Ask Socle", nothing
+ * automatic.
+ */
+export async function addToAvailability(
+  userId: string,
+  personId: string,
+): Promise<{ kind: "ok"; added: boolean } | Trouble> {
+  const opened = open(userId);
+  if (isTrouble(opened)) return opened;
+  return ensurePerson(opened.client, userId, personId);
 }
 
 /**
@@ -218,15 +262,8 @@ export async function connectCalendar(
   if (isTrouble(opened)) return opened;
   const { client } = opened;
 
-  const person = await client.getPerson(personId);
-  if (person.kind !== "ok") {
-    if (!notFound(person, "person-not-found")) return troubleFrom(person);
-    const registered = await client.putPerson(personId, {
-      type: PERSON_TYPE,
-      timeZone: await timeZoneOf(userId),
-    });
-    if (registered.kind !== "ok") return troubleFrom(registered);
-  }
+  const person = await ensurePerson(client, userId, personId);
+  if (person.kind !== "ok") return person;
 
   const source = await client.putCalendarSource(personId, sourceId(slot));
   if (source.kind !== "ok") return troubleFrom(source);

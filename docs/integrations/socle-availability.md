@@ -38,6 +38,7 @@ keeps none of it.
 | Opens the screen | `GET /api/socle/availability` | `GET /people/{id}/sources`, only when Socle is connected |
 | **Connect Socle** | `POST /api/socle/connect` answers Socle's sign-in address, and the page goes there | Nothing yet: the person signs in on Socle's own page (Socle's Clerk, with PKCE) |
 | Comes back from Socle's sign-in | `GET /api/socle/callback`, then the dashboard, at `?settings=availability&socle_connect=connected`, `refused` or `failed` | The sign-in's token endpoint, once, to swap the one-time code for tokens. Then `GET /v1/system/whoami`, to check Socle lists EisenQ's client with the three Availability scopes |
+| **Add me to Availability**, shown only when Socle is connected and has no such person | `POST /api/socle/availability` | `GET /people/{id}`; `PUT /people/{id}` only if Socle answers 404 |
 | **Connect calendar** (1 or 2), types that Google account's address, presses "Continue to Google" | `POST /api/socle/availability/calendars/{1 or 2}/connect` | `GET /people/{id}`; `PUT /people/{id}` only if Socle answers 404; `PUT …/sources/calendar-{n}`; `POST …/sources/calendar-{n}/connect` |
 | Comes back from Google | The dashboard, at `?settings=availability&availability_connect=connected`, `refused` or `failed` | Nothing more: the screen opens and reads the sources again |
 | **Disconnect**, on a calendar | `DELETE /api/socle/availability/calendars/{1 or 2}` | `DELETE …/sources/calendar-{n}` |
@@ -92,6 +93,11 @@ the status and fixed words for the step, such as `sign-in-exchange-refused`.
 - **"Can't tell" is never shown as free.** When a calendar is disconnected or stale, Socle
   answers `unknown`. The screen says "Can't tell", why, and lists nothing as free.
 - **No timers.** EisenQ asks Socle when the screen opens and when a button is pressed.
+- **Add me to Availability** is the first part of "Connect calendar", by itself: it
+  registers the person with the time zone only, no calendar and no working hours, and only
+  when Socle has no such person. Only the person's own press does it. Opening the screen and
+  "Ask Socle" never register anybody. It's there for the made-up first try (legal's E3), and
+  stays after it.
 - **It never writes over a person.** The ID is Marc's Contacts person ID, so the person may
   already exist in Socle. EisenQ registers it (label `person` and the time zone from
   EisenQ's settings) only when Socle answers that it has no such person.
@@ -169,13 +175,13 @@ The "no leftovers" test's exception for `socle-availability.ts` is gone: nothing
    secret and the person ID go in 1Password too, and in no chat, issue or log.
 4. **Socle:** lists EisenQ's client as `eisenq` with the three Availability scopes, and
    fixes the two contract gaps (#299).
-5. **Merge and deploy** this pull request. Until step 3 is done it changes nothing anyone
-   sees.
+5. **Done:** merged and deployed (edwinder237/EisenQ#83), with the four settings in Vercel.
 6. **A made-up first try** (legal's E3): a fresh random ID that exists nowhere, the time
-   zone only, no calendar. It needs the "Add me to Availability" press, which isn't built.
-   Marc presses it, then "Ask Socle", "Remove my availability" and "Disconnect Socle". The
-   results go on edwinder237/socle#297: statuses, problem types, the name and scopes from
-   `whoami`, and whether the sign-out was confirmed. Never an ID.
+   zone only, no calendar. Marc presses "Connect Socle", "Add me to Availability", "Ask
+   Socle" (with no calendar and no hours it should answer free), "Remove my availability",
+   then "Disconnect Socle". The results go on edwinder237/socle#297: statuses, problem
+   types, the name and scopes from `whoami`, and whether the sign-out was confirmed. Never
+   an ID.
 7. **Live test with Marc.** *Stop: this touches his real calendars, so only with his yes at
    the time, and by his own hand (legal's E4).* Connect Socle, connect a calendar, ask
    "when am I free?", and check the answer against his calendar.
@@ -192,7 +198,7 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 | --- | --- | --- |
 | E1 | Owner only, by a server setting | **Met.** Two settings; either unset, nobody sees it |
 | E2 | The client as requested: confidential, PKCE, one Production redirect URI, four scopes | **Met on EisenQ's side.** PKCE (S256), the secret sent server to server only, the four scopes, and the one redirect URI `https://www.eisenq.app/api/socle/callback`. Creating the client is Marc's and Socle's part |
-| E3 | A made-up first try: a fresh random ID, the time zone only, no calendar, ending with `DELETE /people/{id}` | **Not met yet.** The beta registers a person only when a calendar is connected, so the try has nobody to ask about. Legal's choice (option A): one press, such as "Add me to Availability", that registers the person with the time zone only, never over one Socle has. **Not built: it's a new button, so it waits for Marc's word.** A real calendar on a made-up ID is not acceptable as the try |
+| E3 | A made-up first try: a fresh random ID, the time zone only, no calendar, ending with `DELETE /people/{id}` | **Met on EisenQ's side.** "Add me to Availability" is legal's option A: one press that registers the person with the time zone only, never over one Socle has, never on its own. "Remove my availability" is the delete. The try itself is Marc's |
 | E4 | Marc connects by his own hand, and reports what Google's page showed | Marc's. The screen tells him when to press Cancel |
 | E5 | Keeps, sends and logs no more than the note says. `no-store` on answers and links. Tests prove what a log line holds | **Met.** `src/server/availability.test.ts` checks every recorded problem; `src/app/api/socle/availability.test.ts` checks the routes |
 | E6 | Made-up test data only | **Met** |
@@ -220,11 +226,6 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 - **Never run against Socle.** Every test uses recorded answers and a made-up sign-in
   server. The first real sign-in is the made-up first try, once Marc has set the client's ID
   and secret and Socle lists the client.
-- **The made-up first try has nobody to ask about.** A person is registered only when a
-  calendar is connected, so with no calendar "Ask Socle" answers "Socle doesn't have you
-  yet". Legal's answer is the "Add me to Availability" press (E3). Until Marc says to build
-  it, the try can only check the sign-in, `whoami`, the screen and "Disconnect Socle".
-
 - **Query 1 or query 3.** The beta uses query 1 (`entity-free`). If the live test shows it
   answers `unknown` for the whole window when only part can't be read, query 3 with one
   person answers the readable part and the uncertain time separately.
