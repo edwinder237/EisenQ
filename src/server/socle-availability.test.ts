@@ -6,14 +6,17 @@ import {
   AVAILABILITY_SCOPES,
   CALENDAR_SOURCE_IDS,
   PERSON_TYPE,
-  availabilityConfigFrom,
+  calendarAdapterFrom,
   createAvailabilityClient,
 } from "~/server/socle-availability";
+import { createSocleClient, type SocleTokens } from "~/vendor/socle-client";
 import { appSources } from "~/test/source-scan";
 
 // Socle's Availability client, against recorded answers only
 // (src/test/recordings/socle-availability/README.md). No network: each test
-// hands the client the answers it will get.
+// hands Socle's shared client, which carries every call, the answers it will
+// get. So these also check that EisenQ's copy of that client behaves as the
+// guide says.
 
 const RECORDINGS = join(dirname(fileURLToPath(import.meta.url)), "../test/recordings/socle-availability");
 
@@ -37,14 +40,32 @@ function answer(name: string): Response {
   });
 }
 
-const config = { apiUrl: "https://socle.test", calendarAdapter: "adapter-from-the-setting" };
 // Made up, in a JWT's shape. The person's ID is the guide's own example.
 const TOKEN = "made-up-header.made-up-payload.made-up-signature";
 const PERSON = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
 const REQUEST_ID = "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72";
+// A made-up sign-in server, and what it answers. Nothing here is a real token.
+const SIGN_IN = "https://sign-in.socle.test";
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const signInMetadata = () =>
+  json({
+    issuer: SIGN_IN,
+    authorization_endpoint: `${SIGN_IN}/oauth/authorize`,
+    token_endpoint: `${SIGN_IN}/oauth/token`,
+    revocation_endpoint: `${SIGN_IN}/oauth/token/revoke`,
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["client_secret_basic"],
+  });
+const NEW_TOKEN = "newer-header.newer-payload.newer-signature";
 
-/** A client that gets these answers, in order, and never waits. */
+/** A client that gets these answers, in order, and never waits. Its person holds a token that doesn't expire and can't be refreshed. */
 function clientWith(...answers: (string | Response | Error)[]) {
+  return clientFor({ accessToken: TOKEN, scopes: [...AVAILABILITY_SCOPES] }, ...answers);
+}
+
+/** The same, for a person with these tokens. */
+function clientFor(first: SocleTokens, ...answers: (string | Response | Error)[]) {
   const queue = [...answers];
   const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
     const next = queue.shift();
@@ -53,45 +74,47 @@ function clientWith(...answers: (string | Response | Error)[]) {
     return typeof next === "string" ? answer(next) : next;
   });
   const pause = vi.fn(async (_ms: number) => undefined);
-  const client = createAvailabilityClient(config, TOKEN, { fetchImpl, pause });
+  const socle = createSocleClient({
+    clientId: "made-up-client",
+    clientSecret: "made-up-secret",
+    redirectUri: "https://eisenq.test/api/socle/callback",
+    scopes: [...AVAILABILITY_SCOPES, "offline_access"],
+    api: "https://socle.test",
+    issuer: SIGN_IN,
+    fetch: fetchImpl as typeof fetch,
+    pause,
+  });
+  let tokens: SocleTokens | null = first;
+  const saved: (SocleTokens | null)[] = [];
+  const session = socle.forPerson({
+    load: async () => tokens,
+    save: async (next) => {
+      tokens = next;
+      saved.push(next);
+    },
+  });
+  const client = createAvailabilityClient((request) => session.request(request), "adapter-from-the-setting");
   const sent = (n = 0) => {
     const [url, init] = fetchImpl.mock.calls[n]!;
     return {
       url: url instanceof Request ? url.url : url.toString(),
       method: init?.method,
       headers: new Headers(init?.headers),
-      body: init?.body === undefined ? undefined : (JSON.parse(init.body as string) as unknown),
+      // JSON to Socle; a form to the sign-in's server.
+      body: init?.body === undefined || !new Headers(init.headers).get("content-type")?.includes("json") ? undefined : (JSON.parse(init.body as string) as unknown),
       redirect: init?.redirect,
       cache: init?.cache,
     };
   };
-  return { client, fetchImpl, pause, sent };
+  return { client, fetchImpl, pause, sent, saved };
 }
 
-describe("availabilityConfigFrom", () => {
-  it("is off without Socle's address or the adapter's name", () => {
-    expect(availabilityConfigFrom({})).toBeNull();
-    expect(availabilityConfigFrom({ SOCLE_API_URL: "https://socle-services.app" })).toBeNull();
-    expect(availabilityConfigFrom({ SOCLE_CALENDAR_ADAPTER: "some-adapter" })).toBeNull();
-    expect(
-      availabilityConfigFrom({ SOCLE_API_URL: "https://socle-services.app/", SOCLE_CALENDAR_ADAPTER: "some-adapter" }),
-    ).toEqual({ apiUrl: "https://socle-services.app", calendarAdapter: "some-adapter" });
-  });
-
-  it("needs https, as notifications do, and a short lowercase adapter name", () => {
-    const at = (url: string, adapter = "some-adapter", NODE_ENV?: string) =>
-      availabilityConfigFrom({ SOCLE_API_URL: url, SOCLE_CALENDAR_ADAPTER: adapter, NODE_ENV });
-    expect(at("http://socle-services.app")).toBeNull();
-    expect(at("http://localhost:8787")).toBeNull();
-    expect(at("http://localhost:8787", "some-adapter", "development")).not.toBeNull();
-    expect(at("https://socle-services.app", "Some Adapter")).toBeNull();
-    expect(at("https://socle-services.app", "../push")).toBeNull();
-  });
-
-  it("needs no API key: Availability answers a key 403", () => {
-    expect(
-      availabilityConfigFrom({ SOCLE_API_URL: "https://socle-services.app", SOCLE_CALENDAR_ADAPTER: "some-adapter" }),
-    ).not.toHaveProperty("apiKey");
+describe("calendarAdapterFrom", () => {
+  it("takes a short lowercase name, and nothing else", () => {
+    expect(calendarAdapterFrom({})).toBeNull();
+    expect(calendarAdapterFrom({ SOCLE_CALENDAR_ADAPTER: " some-adapter " })).toBe("some-adapter");
+    expect(calendarAdapterFrom({ SOCLE_CALENDAR_ADAPTER: "Some Adapter" })).toBeNull();
+    expect(calendarAdapterFrom({ SOCLE_CALENDAR_ADAPTER: "../push" })).toBeNull();
   });
 });
 
@@ -106,15 +129,6 @@ describe("every call", () => {
     expect(sent().headers.has("content-type")).toBe(false);
     expect(sent().redirect).toBe("error");
     expect(sent().cache).toBe("no-store");
-  });
-
-  it("sends nothing with a token that isn't a JWT, such as an API key or an opaque token", async () => {
-    for (const token of ["", "ak_made_up_api_key", "oat_made_up_opaque_token"]) {
-      const fetchImpl = vi.fn();
-      const client = createAvailabilityClient(config, token, { fetchImpl });
-      expect(await client.whoami()).toEqual({ kind: "not-sent", reason: "access-token" });
-      expect(fetchImpl).not.toHaveBeenCalled();
-    }
   });
 
   it("sends nothing with a person ID that isn't a UUID, or a source ID Socle wouldn't take", async () => {
@@ -324,16 +338,15 @@ describe("problems", () => {
     expect(await client.whenFree(PERSON, { start: "tomorrow", end: "later" })).toEqual({
       kind: "problem",
       status: 400,
-      type: "unknown",
+      type: "about:blank",
       pointers: ["/start"],
       requestId: REQUEST_ID,
     });
   });
 
-  it("say when the token must be refreshed", async () => {
+  it("say to connect again when Socle refuses a token that can't be refreshed", async () => {
     const { client, fetchImpl } = clientWith("problem.401.invalid-token");
-    expect(await client.whoami()).toMatchObject({ kind: "problem", status: 401, auth: "invalid_token" });
-    // The sign-in refreshes and tries once more: the client itself doesn't.
+    expect(await client.whoami()).toEqual({ kind: "sign-in-needed", reason: "expired" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
@@ -357,8 +370,8 @@ describe("problems", () => {
 
   it("report a call that got no answer", async () => {
     const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
-    expect(await clientWith(timeout).client.whoami()).toEqual({ kind: "unreachable", reason: "timeout" });
-    expect(await clientWith(new TypeError("fetch failed")).client.whoami()).toEqual({ kind: "unreachable", reason: "network" });
+    expect(await clientWith(timeout).client.whoami()).toEqual({ kind: "unreachable", at: "socle", reason: "timeout" });
+    expect(await clientWith(new TypeError("fetch failed")).client.whoami()).toEqual({ kind: "unreachable", at: "socle", reason: "network" });
   });
 });
 
@@ -398,7 +411,7 @@ describe("trying again", () => {
 
   it("gives up when it doesn't close a second time", async () => {
     const { client, fetchImpl } = clientWith("entity-free.unclosed.200", "entity-free.unclosed.200");
-    expect(await client.whenFree(PERSON, query)).toMatchObject({ kind: "problem", status: 200, type: "unexpected-answer" });
+    expect(await client.whenFree(PERSON, query)).toMatchObject({ kind: "problem", status: 200, type: "unreadable-answer" });
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
@@ -408,6 +421,65 @@ describe("trying again", () => {
       await client.getPerson(PERSON);
       expect(fetchImpl, name).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe("the refresh, by Socle's shared client", () => {
+  const REFRESH = "made-up-refresh-token-0000";
+  const refreshed = () =>
+    json({ access_token: NEW_TOKEN, token_type: "Bearer", expires_in: 86400, refresh_token: "made-up-refresh-token-1111" });
+
+  it("refreshes once when Socle refuses the token, saves the new tokens, and tries once more", async () => {
+    const { client, sent, saved, fetchImpl } = clientFor(
+      { accessToken: TOKEN, refreshToken: REFRESH, scopes: [...AVAILABILITY_SCOPES] },
+      "problem.401.invalid-token",
+      signInMetadata(),
+      refreshed(),
+      "whoami.200",
+    );
+    expect(await client.whoami()).toMatchObject({ kind: "ok", value: { client: "eisenq" } });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    // The secret and the refresh token go to the sign-in's server, never to Socle.
+    expect(sent(2).url).toBe(`${SIGN_IN}/oauth/token`);
+    expect(sent(2).headers.get("authorization")).toMatch(/^Basic /);
+    expect(sent(0).headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(sent(3).headers.get("authorization")).toBe(`Bearer ${NEW_TOKEN}`);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ accessToken: NEW_TOKEN, refreshToken: "made-up-refresh-token-1111" });
+  });
+
+  it("refreshes before the call when the token is about to expire", async () => {
+    const { client, sent } = clientFor(
+      { accessToken: TOKEN, refreshToken: REFRESH, expiresAt: Date.now() + 30_000, scopes: [] },
+      signInMetadata(),
+      refreshed(),
+      "whoami.200",
+    );
+    expect(await client.whoami()).toMatchObject({ kind: "ok" });
+    expect(sent(2).url).toBe("https://socle.test/v1/system/whoami");
+    expect(sent(2).headers.get("authorization")).toBe(`Bearer ${NEW_TOKEN}`);
+  });
+
+  it("erases the tokens and says to connect again when the refresh is refused", async () => {
+    const { client, saved } = clientFor(
+      { accessToken: TOKEN, refreshToken: REFRESH, expiresAt: Date.now() - 1000, scopes: [] },
+      signInMetadata(),
+      json({ error: "invalid_grant" }, 400),
+    );
+    expect(await client.whoami()).toEqual({ kind: "sign-in-needed", reason: "refresh-refused" });
+    expect(saved).toEqual([null]);
+  });
+
+  it("answers nothing that holds a token, whatever fails", async () => {
+    const { client } = clientFor(
+      { accessToken: TOKEN, refreshToken: REFRESH, expiresAt: Date.now() - 1000, scopes: [] },
+      signInMetadata(),
+      json({ error: "server_error", error_description: `leaked ${REFRESH}` }, 500),
+    );
+    const failed = await client.whoami();
+    expect(failed).toMatchObject({ kind: "auth-failed", step: "refresh", reason: "server-error", status: 500 });
+    expect(JSON.stringify(failed)).not.toContain(REFRESH);
+    expect(JSON.stringify(failed)).not.toContain(TOKEN);
   });
 });
 

@@ -75,7 +75,7 @@ export async function GET() {
         mcpConnectorUrl: mcpResourceUrl(),
         // Availability's beta: whether this account is offered it (one is),
         // and whether a Socle token is saved. Never the token.
-        socle: { offered: soclePersonFor(userId) !== null, connected: !!doc?.socleRefreshTokenEnc },
+        socle: { offered: soclePersonFor(userId) !== null, connected: !!doc?.socleTokensEnc },
         // The daily counter is internal; everything else feeds the AI connectors tab.
         mcp: (({ writes: _writes, ...rest }) => rest)(normalizeMcpSettings(doc?.mcp)),
       },

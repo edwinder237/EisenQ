@@ -2,38 +2,63 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ConfirmProvider } from "~/components/ConfirmDialog";
-import { SocleAvailabilityPanel, calendarReturnFrom } from "~/components/SocleAvailabilityPanel";
+import { SocleAvailabilityPanel, availabilityReturnFrom } from "~/components/SocleAvailabilityPanel";
 import { appSources } from "~/test/source-scan";
 
 // Settings → Integrations → Availability, in the browser.
 
-const from = (query: string) => calendarReturnFrom(new URLSearchParams(query));
+const from = (query: string) => availabilityReturnFrom(new URLSearchParams(query));
+const render = (query: string) =>
+  renderToStaticMarkup(
+    createElement(ConfirmProvider, null, createElement(SocleAvailabilityPanel, { returned: from(query), onConnectionChange: () => undefined })),
+  );
 
 describe("coming back from Google's sign-in", () => {
   it("reads Socle's outcome and its reason", () => {
-    expect(from("settings=availability&availability_connect=connected")).toEqual({ outcome: "connected", reason: null });
-    expect(from("availability_connect=refused")).toEqual({ outcome: "refused", reason: null });
-    expect(from("availability_connect=failed&availability_reason=wrong_mailbox")).toEqual({ outcome: "failed", reason: "wrong_mailbox" });
+    expect(from("settings=availability&availability_connect=connected")).toEqual({ from: "calendar", outcome: "connected", reason: null });
+    expect(from("availability_connect=refused")).toEqual({ from: "calendar", outcome: "refused", reason: null });
+    expect(from("availability_connect=failed&availability_reason=wrong_mailbox")).toEqual({
+      from: "calendar",
+      outcome: "failed",
+      reason: "wrong_mailbox",
+    });
   });
 
   it("ignores anything else an address could carry", () => {
     expect(from("")).toBeNull();
     expect(from("settings=availability")).toBeNull();
     expect(from("availability_connect=yes")).toBeNull();
-    expect(from("availability_connect=failed&availability_reason=<script>alert(1)</script>")).toEqual({ outcome: "failed", reason: null });
-    expect(from(`availability_connect=failed&availability_reason=${"a".repeat(41)}`)).toEqual({ outcome: "failed", reason: null });
+    expect(from("availability_connect=failed&availability_reason=<script>alert(1)</script>")).toMatchObject({ outcome: "failed", reason: null });
+    expect(from(`availability_connect=failed&availability_reason=${"a".repeat(41)}`)).toMatchObject({ outcome: "failed", reason: null });
   });
 
   it("says what happened, in words, before anything loads", () => {
-    const render = (query: string) =>
-      renderToStaticMarkup(
-        createElement(ConfirmProvider, null, createElement(SocleAvailabilityPanel, { returned: from(query), onConnectionChange: () => undefined })),
-      );
     expect(render("availability_connect=connected")).toContain("Calendar connected.");
     expect(render("availability_connect=refused")).toContain("Nothing was connected.");
     expect(render("availability_connect=failed&availability_reason=wrong_mailbox")).toContain("Another Google account signed in");
     expect(render("availability_connect=failed&availability_reason=something_new")).toContain("couldn&#x27;t be connected");
     expect(render("")).toContain("Loading…");
+  });
+});
+
+describe("coming back from Socle's sign-in", () => {
+  it("reads EisenQ's own word for how it ended, and nothing of the sign-in itself", () => {
+    expect(from("settings=availability&socle_connect=connected")).toEqual({ from: "socle", outcome: "connected", reason: null });
+    expect(from("socle_connect=refused")).toEqual({ from: "socle", outcome: "refused", reason: null });
+    expect(from("socle_connect=failed&socle_reason=not_listed")).toEqual({ from: "socle", outcome: "failed", reason: "not_listed" });
+    expect(from("socle_connect=done")).toBeNull();
+    expect(from("socle_connect=failed&socle_reason=<b>")).toEqual({ from: "socle", outcome: "failed", reason: null });
+    // A code or a state in the address is never read.
+    expect(from("code=made-up-code&state=made-up")).toBeNull();
+  });
+
+  it("says what happened, in words", () => {
+    expect(render("socle_connect=connected")).toContain("Socle connected.");
+    expect(render("socle_connect=refused")).toContain("The sign-in to Socle was cancelled. Nothing was connected.");
+    expect(render("socle_connect=failed&socle_reason=not_listed")).toContain("list EisenQ for Availability yet");
+    expect(render("socle_connect=failed&socle_reason=not_set_up")).toContain("set up in EisenQ yet");
+    expect(render("socle_connect=failed&socle_reason=unreachable")).toContain("be reached");
+    expect(render("socle_connect=failed&socle_reason=something_new")).toContain("finish. Start again.");
   });
 });
 
@@ -59,6 +84,14 @@ describe("the rules, in the code", () => {
     // Nothing presses either for the person: each has one caller, a button's onClick.
     expect(panel.match(/removeAvailability\(\)/g)).toHaveLength(1);
     expect(panel.match(/disconnectSocle\(\)/g)).toHaveLength(1);
+  });
+
+  it("starts the sign-in to Socle with a POST to EisenQ, then leaves for an https address only", () => {
+    const connect = panel.slice(panel.indexOf("const connectSocle = async"), panel.indexOf("window.location.assign(url)"));
+    expect(connect).toContain('fetch("/api/socle/connect", { method: "POST" })');
+    expect(connect).toContain('!url.startsWith("https://")');
+    // The secret, the code and the tokens never reach this file.
+    expect(panel).not.toMatch(/client_secret|code_verifier|refresh_token|access_token/i);
   });
 
   it("leaves the page to connect: no popup, no timer, nothing kept in the browser", () => {

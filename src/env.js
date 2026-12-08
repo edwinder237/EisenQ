@@ -43,6 +43,12 @@ export const env = createEnv({
       .string()
       .regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, "SOCLE_OWNER_PERSON_ID must be a UUID")
       .optional(),
+    // EisenQ's own client on Socle's sign-in, for "Connect Socle". The ID is
+    // public. The secret is a secret: Vercel (Production, Sensitive) and
+    // 1Password only. It goes to Socle's sign-in and nowhere else. Either
+    // unset: "Connect Socle" stays off.
+    SOCLE_OAUTH_CLIENT_ID: z.string().regex(/^[\x21-\x7E]{1,200}$/, "SOCLE_OAUTH_CLIENT_ID must be the client's ID").optional(),
+    SOCLE_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
     CRON_SECRET: z.string().optional(),
     // The signing secret of EisenQ's Clerk webhook for "user.deleted"
     // (POST /api/webhooks/clerk). Optional: without it the route answers 404.
@@ -101,6 +107,8 @@ export const env = createEnv({
     SOCLE_CALENDAR_ADAPTER: process.env.SOCLE_CALENDAR_ADAPTER,
     SOCLE_AVAILABILITY_ACCOUNT: process.env.SOCLE_AVAILABILITY_ACCOUNT,
     SOCLE_OWNER_PERSON_ID: process.env.SOCLE_OWNER_PERSON_ID,
+    SOCLE_OAUTH_CLIENT_ID: process.env.SOCLE_OAUTH_CLIENT_ID,
+    SOCLE_OAUTH_CLIENT_SECRET: process.env.SOCLE_OAUTH_CLIENT_SECRET,
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
     ACCOUNT_BACKSTOP_ERASE: process.env.ACCOUNT_BACKSTOP_ERASE,

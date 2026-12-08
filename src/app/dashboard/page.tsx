@@ -14,7 +14,7 @@ import { SocleBell } from "~/vendor/socle-bell";
 import { BELL_APPEARANCE, BELL_LABELS, BELL_MARK_DONE_TYPES } from "~/components/notifications-bell-theme";
 import { bellFooterText } from "~/lib/notifications/footer";
 import { NotificationsSettings, notificationPrefsEqual } from "~/components/NotificationsSettings";
-import { SocleAvailabilityPanel, calendarReturnFrom, type CalendarReturn } from "~/components/SocleAvailabilityPanel";
+import { SocleAvailabilityPanel, availabilityReturnFrom, type AvailabilityReturn } from "~/components/SocleAvailabilityPanel";
 import { ReminderPicker } from "~/components/ReminderPicker";
 import { createMockNotificationsApi, getNotificationsMode, liveNotificationsApi, type NotificationsMode } from "~/lib/notifications/client";
 import type { DeriveInput } from "~/lib/notifications/derive";
@@ -620,7 +620,7 @@ export default function HomePage() {
   // Availability's beta (Socle): whether this account is offered it and has
   // connected Socle, and how the person came back from Google's sign-in.
   const [socleOffer, setSocleOffer] = useState({ offered: false, connected: false });
-  const [socleReturn, setSocleReturn] = useState<CalendarReturn | null>(null);
+  const [socleReturn, setSocleReturn] = useState<AvailabilityReturn | null>(null);
   const setSocleConnected = useCallback((connected: boolean) => setSocleOffer((o) => (o.connected === connected ? o : { ...o, connected })), []);
   const [financeApiUrl, setFinanceApiUrl] = useState("");
   const [financeKey, setFinanceKey] = useState<SecretStatus>(NOT_CONFIGURED);
@@ -1115,9 +1115,9 @@ export default function HomePage() {
         const data = (await res.json()) as { geminiApiKey?: SecretStatus; icalFeeds?: SecretStatus[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: SecretStatus; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: SecretStatus; anthropicApiKey?: SecretStatus; mcp?: unknown; socle?: { offered?: boolean; connected?: boolean } };
         if (data.socle?.offered) {
           setSocleOffer({ offered: true, connected: data.socle.connected === true });
-          // Back from Google's sign-in: Socle sent the person here with its
-          // outcome. Read it, take it out of the address, and open the screen.
-          const returned = calendarReturnFrom(new URLSearchParams(window.location.search));
+          // Back from a sign-in (Socle's own, or Google's for a calendar) with
+          // its outcome. Read it, take it out of the address, and open the screen.
+          const returned = availabilityReturnFrom(new URLSearchParams(window.location.search));
           if (returned) {
             window.history.replaceState(null, "", window.location.pathname);
             setSocleReturn(returned);

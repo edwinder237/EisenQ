@@ -23,7 +23,7 @@ export function availabilityCaller(userId: string | null): { userId: string; per
 /** What the screen shows for each failure. */
 export const TROUBLE_TEXT: Record<TroubleCode, string> = {
   "not-connected": "Connect Socle first.",
-  "sign-in-not-ready": "Socle's sign-in isn't available in EisenQ yet.",
+  "sign-in-not-ready": "Socle's sign-in isn't set up in EisenQ yet.",
   "sign-in-again": "Your connection to Socle has ended. Disconnect Socle, then connect it again.",
   "not-allowed": "Socle doesn't allow EisenQ to do this yet.",
   "invalid-address": "Enter the Google account's email address.",
@@ -31,6 +31,9 @@ export const TROUBLE_TEXT: Record<TroubleCode, string> = {
   "calendars-full": "Socle can't take another calendar right now.",
   "calendars-not-set-up": "Calendars aren't set up in Socle yet.",
   "not-registered": "Socle doesn't have you yet. Connect a calendar first.",
+  "sign-in-refused": "The sign-in to Socle was cancelled. Nothing was connected.",
+  "sign-in-failed": "The sign-in to Socle didn't finish. Start again.",
+  "not-listed": "Socle doesn't list EisenQ for Availability yet. Nothing was connected.",
   "socle-unreachable": "Socle can't be reached right now. Try again in a minute.",
   failed: "That didn't work. Try again.",
 };
@@ -45,6 +48,9 @@ const TROUBLE_STATUS: Record<TroubleCode, number> = {
   "calendars-full": 409,
   "calendars-not-set-up": 503,
   "not-registered": 409,
+  "sign-in-refused": 409,
+  "sign-in-failed": 502,
+  "not-listed": 403,
   "socle-unreachable": 503,
   failed: 502,
 };

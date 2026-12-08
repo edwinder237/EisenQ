@@ -41,14 +41,6 @@ const imported = new Set(
   ),
 );
 
-// The one exception, for one file: Socle's Availability client
-// (src/server/socle-availability.ts) may export what only Socle's sign-in will
-// use, which waits for Socle's shared client
-// (docs/integrations/socle-availability.md). The module itself must be
-// imported like any other. The last test here fails once nothing in it waits
-// any more, so the exception goes then.
-const WAITS_FOR_SIGN_IN = join(SRC, "server/socle-availability.ts");
-
 // Modules that are reached some other way than an import.
 const entryPoint = (f: string) =>
   /\/(page|layout|route|manifest|middleware)\.tsx?$/.test(f) || f === join(SRC, "env.js") || f === join(SRC, "middleware.ts");
@@ -76,14 +68,7 @@ describe("no leftovers", () => {
     for (const file of production.filter((f) => /\/src\/(components|hooks|lib|server)\//.test(f))) {
       unused.push(...unusedExports(file, sources));
     }
-    expect(unused.filter((entry) => !entry.startsWith(`${rel(WAITS_FOR_SIGN_IN)}: `))).toEqual([]);
-  });
-
-  it("keeps the sign-in exception only while something in that one file waits", () => {
-    const sources = production.map((f) => readFileSync(f, "utf8"));
-    expect(imported.has(WAITS_FOR_SIGN_IN), "the client must be imported by the app").toBe(true);
-    // Only what the sign-in will check may wait: the scopes it asks for.
-    expect(unusedExports(WAITS_FOR_SIGN_IN, sources)).toEqual([`${rel(WAITS_FOR_SIGN_IN)}: AVAILABILITY_SCOPES`]);
+    expect(unused).toEqual([]);
   });
 
   it("every environment variable the app reads is in the src/env.js schema", () => {

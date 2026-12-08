@@ -197,10 +197,15 @@ export interface UserSettings {
   // connecting a second browser doesn't silently disconnect the first.
   captureTokens?: CaptureToken[];
   // Socle's Availability (docs/integrations/socle-availability.md): the
-  // person's refresh token from Socle's sign-in, AES-256-GCM encrypted. Read
-  // only by the server (~/server/socle-connection.ts), never sent to the
-  // browser and never logged. "Disconnect Socle" removes it.
-  socleRefreshTokenEnc?: string;
+  // person's tokens from Socle's sign-in (access and refresh), as one JSON
+  // value, AES-256-GCM encrypted. Read only by the server
+  // (~/server/socle-connection.ts), never sent to the browser and never
+  // logged. "Disconnect Socle" removes it.
+  socleTokensEnc?: string;
+  // While one server refreshes those tokens: when its turn ends, in
+  // milliseconds since 1970. A refresh token works once, so two servers must
+  // never refresh at the same moment.
+  socleRefreshingUntil?: number;
   // AI connectors (MCP). Absent until the user first saves the AI connectors
   // tab; readers fill in defaults with normalizeMcpSettings().
   mcp?: McpSettings;

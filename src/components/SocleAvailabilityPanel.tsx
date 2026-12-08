@@ -36,18 +36,22 @@ interface FreeAnswer {
   lastReadAt: string | null;
 }
 
-/** How the person came back from Google's sign-in: Socle's word, and its reason when it failed. */
-export interface CalendarReturn {
+/** How the person came back from a sign-in: Socle's own, or Google's for a calendar. One word, and a fixed reason when it failed. */
+export interface AvailabilityReturn {
+  from: "socle" | "calendar";
   outcome: "connected" | "refused" | "failed";
   reason: string | null;
 }
 
-/** Reads Socle's two return parameters. Anything else in them is ignored. */
-export function calendarReturnFrom(params: URLSearchParams): CalendarReturn | null {
-  const outcome = params.get("availability_connect");
-  if (outcome !== "connected" && outcome !== "refused" && outcome !== "failed") return null;
-  const reason = params.get("availability_reason");
-  return { outcome, reason: reason && /^[a-z_]{1,40}$/.test(reason) ? reason : null };
+/** Reads the return's two parameters. Anything else in them is ignored. */
+export function availabilityReturnFrom(params: URLSearchParams): AvailabilityReturn | null {
+  for (const [from, name] of [["socle", "socle"], ["calendar", "availability"]] as const) {
+    const outcome = params.get(`${name}_connect`);
+    if (outcome !== "connected" && outcome !== "refused" && outcome !== "failed") continue;
+    const reason = params.get(`${name}_reason`);
+    return { from, outcome, reason: reason && /^[a-z_]{1,40}$/.test(reason) ? reason : null };
+  }
+  return null;
 }
 
 const STATE_LABEL: Record<CalendarState, string> = {
@@ -79,9 +83,21 @@ const REASONS: Record<string, string> = {
 const reasonLabel = (reason: string) => REASONS[reason] ?? "Not available";
 
 const CALENDARS_LEFT =
-  "Socle is disconnected, but EisenQ couldn't disconnect your calendars first: Socle no longer accepts its token. If a calendar was connected, connect Socle again and disconnect it here.";
+  "Socle is disconnected, but EisenQ couldn't disconnect your calendars first: Socle no longer accepts its tokens. If a calendar was connected, connect Socle again and disconnect it here.";
 
-function returnMessage(returned: CalendarReturn): { text: string; good: boolean } {
+const SOCLE_FAILURES: Record<string, string> = {
+  not_set_up: "Socle's sign-in isn't set up in EisenQ yet. Nothing was connected.",
+  not_listed: "Socle doesn't list EisenQ for Availability yet. Nothing was connected.",
+  unreachable: "Socle's sign-in couldn't be reached. Try again in a minute.",
+};
+
+function returnMessage(returned: AvailabilityReturn): { text: string; good: boolean } {
+  if (returned.from === "socle") {
+    if (returned.outcome === "connected") return { text: "Socle connected.", good: true };
+    if (returned.outcome === "refused")
+      return { text: "The sign-in to Socle was cancelled. Nothing was connected.", good: false };
+    return { text: SOCLE_FAILURES[returned.reason ?? ""] ?? "The sign-in to Socle didn't finish. Start again.", good: false };
+  }
   if (returned.outcome === "connected")
     return { text: "Calendar connected. Socle reads it in the next few minutes.", good: true };
   if (returned.outcome === "refused")
@@ -120,8 +136,8 @@ const QUIET = "text-[12.5px] font-semibold rounded-[9px] disabled:opacity-40";
 const QUIET_STYLE = { padding: "7px 12px", background: "var(--chip)", color: "var(--ink2)" } as const;
 
 export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
-  /** Set when the page was opened by Socle sending the person back from Google. */
-  returned: CalendarReturn | null;
+  /** Set when the page was opened by a sign-in sending the person back: Socle's own, or Google's. */
+  returned: AvailabilityReturn | null;
   onConnectionChange: (connected: boolean) => void;
 }) {
   const confirm = useConfirm();
@@ -134,6 +150,7 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
   const [formError, setFormError] = useState("");
   const [answer, setAnswer] = useState<FreeAnswer | null>(null);
   const [askError, setAskError] = useState("");
+  const [connectError, setConnectError] = useState("");
   // Stays on the screen: what Disconnect Socle couldn't do.
   const [notice, setNotice] = useState("");
 
@@ -155,6 +172,29 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
 
   // Once, when the tab opens.
   useEffect(() => { void load(); }, [load]);
+
+  const connectSocle = async () => {
+    setBusy(true);
+    setConnectError("");
+    try {
+      const res = await fetch("/api/socle/connect", { method: "POST" });
+      if (!res.ok) {
+        setConnectError(await errorOf(res, "Couldn't start the sign-in to Socle."));
+        return;
+      }
+      const { url } = (await res.json()) as { url?: unknown };
+      if (typeof url !== "string" || !url.startsWith("https://")) {
+        setConnectError("Couldn't start the sign-in to Socle.");
+        return;
+      }
+      // The whole page goes to Socle's own sign-in, and comes back here.
+      window.location.assign(url);
+    } catch {
+      setConnectError("Couldn't start the sign-in to Socle.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const startConnect = async (slot: CalendarSlot) => {
     setBusy(true);
@@ -211,7 +251,7 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
   const disconnectSocle = async () => {
     const sure = await confirm({
       title: "Disconnect Socle?",
-      message: "EisenQ disconnects both calendars in Socle, so Socle stops reading them, then deletes its Socle token. You can connect again later.",
+      message: "EisenQ disconnects both calendars in Socle, so Socle stops reading them, then ends its connection to Socle and deletes its tokens. You can connect again later.",
       confirmLabel: "Disconnect Socle",
       destructive: true,
     });
@@ -322,9 +362,9 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
             <div>
               <button
                 type="button"
-                disabled={!status.signInReady}
+                disabled={!status.signInReady || busy}
                 // A full-page redirect to Socle's own sign-in, and back.
-                onClick={() => window.location.assign("/api/socle/connect")}
+                onClick={() => void connectSocle()}
                 className={PRIMARY}
                 style={PRIMARY_STYLE}
               >
@@ -333,8 +373,9 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
               <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
                 {status.signInReady
                   ? "You'll sign in to Socle on its own page, then come back here. Your EisenQ login doesn't change."
-                  : "Not available yet: EisenQ is waiting for Socle's sign-in. Your EisenQ login doesn't change."}
+                  : "Not available yet: Socle's sign-in isn't set up in EisenQ. Your EisenQ login doesn't change."}
               </p>
+              {connectError && <p role="alert" className="text-[12.5px] mt-2" style={{ color: "var(--tag-fg)" }}>{connectError}</p>}
             </div>
           )}
           {status.connected && status.error && (

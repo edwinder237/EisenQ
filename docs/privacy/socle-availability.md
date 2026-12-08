@@ -115,13 +115,14 @@ by a new review: Marc decides which.*
 
 | The note says | The beta today | What closes it |
 | --- | --- | --- |
-| "Planned and not built" | The screen, the routes and the token store are built. The sign-in and the refresh aren't: nothing calls Socle yet | Nothing: the note was written before the beta |
-| EisenQ stores the access and refresh tokens | The refresh token only. Nothing is stored yet, as there's no sign-in | Narrower. May change with Socle's shared client (edwinder237/socle#300) |
+| "Planned and not built" | Built: the screen, the routes, the sign-in, the refresh and the token store. Never run against Socle: "Connect Socle" stays off until EisenQ's client ID and secret are set | Nothing: the note was written before the beta |
+| EisenQ stores the access and refresh tokens | As the note says: both, as one encrypted value, with when the access token ends and its scopes | Nothing |
+| (The note doesn't mention it) | While the person is at Socle's sign-in, a cookie holds the sign-in's one-time values (a state and a PKCE verifier), encrypted, readable by EisenQ's server only, sent to the callback only, and gone after 10 minutes or on the return. It holds no token and nothing about the person but which EisenQ account started the sign-in | Needs a look: a strictly necessary cookie, not in the note |
 | The person ID is in EisenQ's database | It's the server setting `SOCLE_OWNER_PERSON_ID`, in Vercel: Marc's instruction for the beta | Narrower |
 | Working hours go to Socle, and EisenQ suggests times for a task | The time zone only, and only if Socle doesn't have the person yet. Free time shows on the Availability screen | Narrower |
-| "Remove my availability from Socle" | Built, as the note says (Marc, 2026-12-08). There's no ID for EisenQ to erase: it's a setting. The token stays | Nothing |
-| "Sign out of Socle" revokes the refresh token and erases both tokens | Named "Disconnect Socle". It first disconnects both calendars in Socle (Marc, 2026-12-08), then deletes the token. No revoking yet | Wider than the note: needs a look. Revoking comes with the sign-in (edwinder237/socle#299 says whether Clerk offers it) |
-| Deleting the EisenQ account asks Socle to delete the person first | It erases the token with the rest of the account. It doesn't call Socle. The screen tells the owner to remove his availability first | Needs the sign-in |
+| "Remove my availability from Socle" | Built, as the note says (Marc, 2026-12-08). There's no ID for EisenQ to erase: it's a setting. The tokens stay | Nothing |
+| "Sign out of Socle" revokes the refresh token and erases both tokens | Named "Disconnect Socle". It first disconnects both calendars in Socle (Marc, 2026-12-08), then revokes the refresh token at Socle's sign-in and erases both tokens. If Socle no longer takes the tokens, they're revoked and erased all the same, and the screen says the calendars weren't disconnected | Wider than the note by the calendars: needs a look |
+| Deleting the EisenQ account asks Socle to delete the person first | It erases the tokens with the rest of the account, so nobody can use them. It doesn't call Socle and doesn't revoke them. The screen tells the owner to remove his availability first, and "Disconnect Socle" revokes | Marc decides: "Remove" is his own press only (2026-12-08), so nothing automatic deletes the person |
 | "Remove a calendar" | Named "Disconnect". Same effect | Nothing |
 
 What the owner is told in the app is on the screen as the note lists it. The screen says

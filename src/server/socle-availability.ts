@@ -1,42 +1,39 @@
 import "server-only";
 import { z } from "zod";
 import { env } from "~/env";
-import {
-  problemFrom,
-  socleApiUrlFrom,
-  unreachable,
-  type SocleProblem,
-  type SocleUnreachable,
-} from "~/server/socle";
+import type {
+  SocleAuthFailed,
+  SocleProblem,
+  SocleRequest,
+  SocleResult,
+  SocleSignInNeeded,
+  SocleUnreachable,
+} from "~/vendor/socle-client";
 
-// Socle's Availability ("who's free, when, and why not"), as EisenQ will use
-// it: edwinder237/socle, docs/guides/domain/availability/README.md, and the
-// contract at https://socle-services.app/v1/openapi.json. The plan is
+// Socle's Availability ("who's free, when, and why not"), as EisenQ uses it:
+// edwinder237/socle, docs/guides/domain/availability/README.md, and the
+// contract at https://socle-services.app/v1/openapi.json. How it's built is in
 // docs/integrations/socle-availability.md.
 //
-// PREPARED, NOT SWITCHED ON: no route or screen imports this module yet, and
-// nothing here has called Socle. src/leftovers.test.ts lists it as prepared
-// until the first route uses it.
+// This module is Availability's paths, bodies and answers. Each call is
+// carried by Socle's shared client (src/vendor/socle-client), which holds the
+// sign-in, the refresh and the retries: a 401 is refreshed once and tried once
+// more, a 503 is tried again twice at most (after 2 s, then 5 s), and an
+// answer that doesn't close is asked again once.
 //
 // The rules it keeps, from the guide:
-// - Every call goes from EisenQ's server with the signed-in person's own
+// - Every call goes from EisenQ's server with the connected person's own
 //   access token from Socle's sign-in. Never EisenQ's API key: Availability
 //   answers a key 403. Never from the browser: Socle has no CORS.
 // - No route takes a user ID: Socle reads the person from the token.
 // - Nothing is logged here. A caller may log the status, the problem's type
 //   and the request ID only: never a token, an ID, a time, an address or the
 //   connect link.
-// - A 503 is tried again twice at most, after 2 s then 5 s. An answer whose
-//   JSON doesn't close is asked again once. Nothing else is retried, and
-//   nothing here runs on a timer.
+// - Nothing here runs on a timer.
 // - Calendar data stays in Socle. An answer is handed to the caller and kept
 //   nowhere.
 // - The calendar source's adapter name comes from one setting,
 //   SOCLE_CALENDAR_ADAPTER (src/env.js), and is written nowhere else.
-
-const TIMEOUT_MS = 10_000;
-const UNAVAILABLE_PAUSES_MS = [2_000, 5_000];
-const UNCLOSED_PAUSE_MS = 2_000;
 
 /** What EisenQ asks for at Socle's sign-in, with offline_access for the refresh token. */
 export const AVAILABILITY_SCOPES = [
@@ -51,23 +48,12 @@ export const CALENDAR_SOURCE_IDS = ["calendar-1", "calendar-2"] as const;
 /** The neutral label EisenQ registers its one person under. */
 export const PERSON_TYPE = "person";
 
-export interface AvailabilityConfig {
-  apiUrl: string; // no trailing slash
-  calendarAdapter: string;
-}
-
 const ADAPTER = /^[a-z][a-z0-9_-]{0,31}$/;
 
-/** Socle's address and the calendar adapter's name, or null (Availability off). */
-export function availabilityConfigFrom(source: {
-  SOCLE_API_URL?: string;
-  SOCLE_CALENDAR_ADAPTER?: string;
-  NODE_ENV?: string;
-}): AvailabilityConfig | null {
-  const apiUrl = socleApiUrlFrom(source);
+/** The calendar adapter's name from its setting, or null when it isn't a name. */
+export function calendarAdapterFrom(source: { SOCLE_CALENDAR_ADAPTER?: string }): string | null {
   const calendarAdapter = source.SOCLE_CALENDAR_ADAPTER?.trim() ?? "";
-  if (!apiUrl || !ADAPTER.test(calendarAdapter)) return null;
-  return { apiUrl, calendarAdapter };
+  return ADAPTER.test(calendarAdapter) ? calendarAdapter : null;
 }
 
 // ---- What Socle answers, from the contract ----
@@ -200,134 +186,75 @@ export interface AvailabilityCaller {
 // ---- What can go wrong ----
 
 /**
- * Socle's problem, without its words. Decide with the status and the type's
- * last segment, such as "person-not-found"; the gateway's own problems read
- * "unknown". `auth` is the WWW-Authenticate error: on "invalid_token", refresh
- * the token once and try once more.
+ * Socle's problem, without its words. Decide with the status and the type,
+ * such as "person-not-found"; the gateway's own problems read "about:blank".
+ * "unexpected-answer": a 2xx this module couldn't read.
  */
-export type AvailabilityProblem = SocleProblem & {
-  requestId?: string;
-  auth?: "invalid_token" | "insufficient_scope";
-};
+export type AvailabilityProblem = SocleProblem;
 /** Refused here, before anything was sent. */
 export type AvailabilityNotSent = {
   kind: "not-sent";
-  reason: "access-token" | "person-id" | "source-id";
+  reason: "person-id" | "source-id";
 };
 export type AvailabilityFailure =
   | AvailabilityProblem
   | SocleUnreachable
+  // The person must connect Socle (again): no tokens, or Socle's sign-in refused the refresh.
+  | SocleSignInNeeded
+  // Socle's sign-in answered a refresh, but not as it should.
+  | SocleAuthFailed
   | AvailabilityNotSent;
 export type AvailabilityResult<T> =
   | { kind: "ok"; value: T }
   | AvailabilityFailure;
 
-const JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const PERSON_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHOSEN_ID = /^[A-Za-z0-9._~-]{1,200}$/;
 const RESERVED_SOURCE = "overrides";
-const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
-const AUTH_ERROR = /\berror="(invalid_token|insufficient_scope)"/;
-
-async function availabilityProblem(res: Response): Promise<AvailabilityProblem> {
-  const requestId = res.headers.get("x-request-id") ?? "";
-  const auth = AUTH_ERROR.exec(res.headers.get("www-authenticate") ?? "")?.[1] as
-    | AvailabilityProblem["auth"]
-    | undefined;
-  return {
-    ...(await problemFrom(res)),
-    ...(REQUEST_ID.test(requestId) ? { requestId } : {}),
-    ...(auth ? { auth } : {}),
-  };
-}
 
 const notSent = (reason: AvailabilityNotSent["reason"]): AvailabilityNotSent => ({
   kind: "not-sent",
   reason,
 });
 
-export interface AvailabilityDeps {
-  fetchImpl?: typeof fetch;
-  /** Waits before a retry. Tests pass one that doesn't wait. */
-  pause?: (ms: number) => Promise<void>;
-}
+/** What carries one call to Socle for the connected person: the shared client's `request`. */
+export type AvailabilityTransport = (request: SocleRequest) => Promise<SocleResult>;
 
 /**
- * The calls, for one signed-in person. `accessToken` is their access token
- * from Socle's sign-in, a JWT: it is sent to Socle and kept nowhere here.
+ * The calls, for one connected person. `transport` sends each with their
+ * token, which this module never sees.
  */
 export function createAvailabilityClient(
-  config: AvailabilityConfig,
-  accessToken: string,
-  deps: AvailabilityDeps = {},
+  transport: AvailabilityTransport,
+  calendarAdapter: string,
 ) {
-  const fetchImpl = deps.fetchImpl ?? fetch;
-  const pause =
-    deps.pause ??
-    ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-
   async function send<T>(
     method: "GET" | "PUT" | "POST" | "DELETE",
     path: string,
     body: unknown,
     expect: 200 | 204,
     read: (json: unknown) => T | null,
+    // A query sent by POST changes nothing, so it can be asked again.
+    idempotent?: true,
   ): Promise<AvailabilityResult<T>> {
-    if (!JWT.test(accessToken)) return notSent("access-token");
-    let unavailable = 0;
-    let unclosed = 0;
-    for (;;) {
-      let res: Response;
-      try {
-        res = await fetchImpl(`${config.apiUrl}/v1${path}`, {
-          method,
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            Accept: "application/json",
-            ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-          },
-          body: body === undefined ? undefined : JSON.stringify(body),
-          cache: "no-store",
-          // Never follow a redirect with the token.
-          redirect: "error",
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-      } catch (err) {
-        return unreachable(err);
-      }
-      const unexpected = async (): Promise<AvailabilityProblem> => ({
-        ...(await availabilityProblem(res)),
-        type: "unexpected-answer",
-      });
-      if (res.status === expect) {
-        if (expect === 204) return { kind: "ok", value: null as T };
-        let json: unknown;
-        try {
-          json = await res.json();
-        } catch {
-          // Streamed, and it didn't close: failed. Asked again once.
-          if (unclosed++ < 1) {
-            await pause(UNCLOSED_PAUSE_MS);
-            continue;
-          }
-          return unexpected();
-        }
-        const value = read(json);
-        return value === null ? unexpected() : { kind: "ok", value };
-      }
-      if (res.ok) return unexpected();
-      const problem = await availabilityProblem(res);
-      if (
-        res.status === 503 &&
-        problem.type !== "calendars-not-set-up" &&
-        unavailable < UNAVAILABLE_PAUSES_MS.length
-      ) {
-        await pause(UNAVAILABLE_PAUSES_MS[unavailable++]!);
-        continue;
-      }
-      return problem;
-    }
+    const answer = await transport({
+      method,
+      path: `/v1${path}`,
+      ...(body === undefined ? {} : { body }),
+      ...(idempotent ? { idempotent } : {}),
+    });
+    if (answer.kind !== "ok") return answer;
+    const unexpected: AvailabilityProblem = {
+      kind: "problem",
+      status: answer.status,
+      type: "unexpected-answer",
+      ...(answer.requestId ? { requestId: answer.requestId } : {}),
+    };
+    if (answer.status !== expect) return unexpected;
+    if (expect === 204) return { kind: "ok", value: null as T };
+    const value = read(answer.body);
+    return value === null ? unexpected : { kind: "ok", value };
   }
 
   const reads =
@@ -428,7 +355,7 @@ export function createAvailabilityClient(
       return send(
         "PUT",
         path,
-        { adapter: config.calendarAdapter, hardness: "hard" },
+        { adapter: calendarAdapter, hardness: "hard" },
         200,
         reads(Source),
       );
@@ -504,6 +431,7 @@ export function createAvailabilityClient(
         },
         200,
         reads(EntityFreeAnswer),
+        true,
       );
     },
   };
@@ -511,8 +439,8 @@ export function createAvailabilityClient(
 
 export type AvailabilityClient = ReturnType<typeof createAvailabilityClient>;
 
-/** The client from EisenQ's variables, or null when Socle isn't set up (Preview, local). */
-export function availabilityClient(accessToken: string): AvailabilityClient | null {
-  const config = availabilityConfigFrom(env);
-  return config ? createAvailabilityClient(config, accessToken) : null;
+/** The client over one person's calls, or null when the adapter's setting isn't a name. */
+export function availabilityClient(transport: AvailabilityTransport): AvailabilityClient | null {
+  const calendarAdapter = calendarAdapterFrom(env);
+  return calendarAdapter ? createAvailabilityClient(transport, calendarAdapter) : null;
 }
