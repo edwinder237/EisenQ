@@ -119,9 +119,9 @@ by a new review: Marc decides which.*
 | EisenQ stores the access and refresh tokens | The refresh token only. Nothing is stored yet, as there's no sign-in | Narrower. May change with Socle's shared client (edwinder237/socle#300) |
 | The person ID is in EisenQ's database | It's the server setting `SOCLE_OWNER_PERSON_ID`, in Vercel: Marc's instruction for the beta | Narrower |
 | Working hours go to Socle, and EisenQ suggests times for a task | The time zone only, and only if Socle doesn't have the person yet. Free time shows on the Availability screen | Narrower |
-| "Remove my availability from Socle" | **Not built.** EisenQ never deletes the person | Marc's call: asked on 2026-12-08 |
-| "Sign out of Socle" revokes the refresh token and erases both tokens | Named "Disconnect Socle". It deletes the token from EisenQ. No revoking yet | Comes with the sign-in (edwinder237/socle#299 says whether Clerk offers it) |
-| Deleting the EisenQ account asks Socle to delete the person first | It erases the token with the rest of the account. It doesn't call Socle | Needs the sign-in, and the answer on "Remove" |
+| "Remove my availability from Socle" | Built, as the note says (Marc, 2026-12-08). There's no ID for EisenQ to erase: it's a setting. The token stays | Nothing |
+| "Sign out of Socle" revokes the refresh token and erases both tokens | Named "Disconnect Socle". It first disconnects both calendars in Socle (Marc, 2026-12-08), then deletes the token. No revoking yet | Wider than the note: needs a look. Revoking comes with the sign-in (edwinder237/socle#299 says whether Clerk offers it) |
+| Deleting the EisenQ account asks Socle to delete the person first | It erases the token with the rest of the account. It doesn't call Socle. The screen tells the owner to remove his availability first | Needs the sign-in |
 | "Remove a calendar" | Named "Disconnect". Same effect | Nothing |
 
 What the owner is told in the app is on the screen as the note lists it. The screen says

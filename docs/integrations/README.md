@@ -16,7 +16,7 @@ Developer documentation for everything EisenQ connects to. The user guide is the
 | [Notifications email](../notifications/README.md) | The daily notifications email, through Socle | `notifications`, `notificationDigest` (plain) | `/api/notifications/*`, `/api/cron/notifications-digest` | Clerk session; `CRON_SECRET` (cron) | Socle (`SOCLE_API_URL`, `SOCLE_API_KEY`), server-side |
 
 **Beta, one account, waiting for Socle's sign-in:** [Socle's Availability](socle-availability.md), "when am I
-free?". Shown only to the account `SOCLE_AVAILABILITY_ACCOUNT` names. Routes: `/api/socle/availability/*`,
+free?". Shown only to the account `SOCLE_AVAILABILITY_ACCOUNT` names. Routes: `/api/socle/availability` (and under it),
 `/api/socle/connection`. Stores `socleRefreshTokenEnc`. "Connect Socle" stays off until Socle's shared client is merged.
 
 The capture extension has its own design document: [`../chrome-extension-capture-design.md`](../chrome-extension-capture-design.md).

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { auth } from "@clerk/nextjs/server";
 import type * as SocleConnection from "~/server/socle-connection";
 import { socleAccess, socleConnection } from "~/server/socle-connection";
@@ -78,21 +78,26 @@ const routes = {
       slot(n),
     ),
   disconnectSocle: async () => (await import("~/app/api/socle/connection/route")).DELETE(),
+  remove: async () => (await import("~/app/api/socle/availability/route")).DELETE(),
   settings: async () => (await import("~/app/api/settings/route")).GET(),
 };
-const everyRoute = [routes.status, routes.free, routes.connect, routes.disconnectCalendar, routes.disconnectSocle];
+const everyRoute = [routes.status, routes.free, routes.connect, routes.disconnectCalendar, routes.disconnectSocle, routes.remove];
 
 let warn: MockInstance<typeof console.warn>;
 
 beforeEach(async () => {
   resetFakeDb();
-  vi.mocked(socleAccess).mockClear();
+  vi.mocked(socleAccess).mockReset();
   vi.mocked(auth).mockResolvedValue({ userId: OWNER } as never);
   Object.assign(testEnv, { SOCLE_AVAILABILITY_ACCOUNT: OWNER, SOCLE_OWNER_PERSON_ID: PERSON });
   await seedSettings(OWNER);
   await seedSettings(OTHER);
   await socleConnection.save(OWNER, REFRESH);
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("who may call", () => {
@@ -137,7 +142,7 @@ describe("as the app is today, without Socle's sign-in", () => {
   });
 
   it("answers every action 503, and calls nothing", async () => {
-    for (const route of [routes.free, routes.connect, routes.disconnectCalendar]) {
+    for (const route of [routes.free, routes.connect, routes.disconnectCalendar, routes.remove]) {
       const res = await route();
       expect(res.status).toBe(503);
       expect(await json(res)).toEqual({
@@ -158,15 +163,73 @@ describe("as the app is today, without Socle's sign-in", () => {
 });
 
 describe("Disconnect Socle", () => {
-  it("deletes the token and nothing else, with no call to Socle", async () => {
+  it("disconnects both calendars in Socle, then deletes the token and nothing else", async () => {
+    const calls = socleAnswers({});
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      calls.push({ key: `${init?.method} ${url instanceof Request ? url.url : url.toString()}`, authorization: null });
+      return new Response(null, { status: 204 });
+    });
     const res = await routes.disconnectSocle();
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ calendarsDisconnected: true });
+    expect(calls.map((call) => call.key)).toEqual([
+      `DELETE https://socle.test${PEOPLE}/sources/calendar-1`,
+      `DELETE https://socle.test${PEOPLE}/sources/calendar-2`,
+    ]);
     const doc = (await userSettingsCollection.findOne({ userId: OWNER })) as Record<string, unknown>;
     expect(doc).not.toHaveProperty("socleRefreshTokenEnc");
     expect(doc.mcp).toBeDefined();
+    // Pressed again, it's still done, and Socle isn't called.
+    vi.mocked(socleAccess).mockImplementation(async () => ({ kind: "not-connected" }));
+    expect(await json(await routes.disconnectSocle())).toEqual({ calendarsDisconnected: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("keeps the token and answers 409 when Socle refuses a calendar's delete for another reason", async () => {
+    socleAnswers({ [`DELETE ${PEOPLE}/sources/calendar-1`]: "problem.409.too-many-calendars" });
+    const res = await routes.disconnectSocle();
+    expect(res.status).toBe(409);
+    expect(await socleConnection.connected(OWNER)).toBe(true);
+    expect(warn).toHaveBeenCalledWith("[socle-availability] disconnect-socle", expect.objectContaining({ status: 409 }));
+  });
+
+  it("deletes a token Socle no longer takes, and tells the page the calendars weren't disconnected", async () => {
+    socleAnswers({ [`DELETE ${PEOPLE}/sources/calendar-1`]: "problem.401.invalid-token" });
+    const res = await routes.disconnectSocle();
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ calendarsDisconnected: false });
+    expect(await socleConnection.connected(OWNER)).toBe(false);
+  });
+
+  it("as the app is today, deletes the token with no call to Socle", async () => {
+    expect(await json(await routes.disconnectSocle())).toEqual({ calendarsDisconnected: false });
+    expect(await socleConnection.connected(OWNER)).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
-    // Pressed again, it's still done.
-    expect((await routes.disconnectSocle()).status).toBe(204);
+  });
+});
+
+describe("Remove my availability from Socle", () => {
+  it("deletes the person in Availability, from the server, with the person's own token", async () => {
+    vi.mocked(socleAccess).mockResolvedValue({ kind: "ok", accessToken: TOKEN });
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 204 }));
+    const res = await routes.remove();
+    expect(res.status).toBe(204);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [address, init] = vi.mocked(fetch).mock.calls[0]!;
+    expect(address).toBe(`https://socle.test${PEOPLE}`);
+    expect(init?.method).toBe("DELETE");
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(await socleConnection.connected(OWNER)).toBe(true);
+  });
+
+  it("says so, and logs no ID, when Socle refuses", async () => {
+    socleAnswers({ [`DELETE ${PEOPLE}`]: "problem.403.insufficient-scope" });
+    const res = await routes.remove();
+    expect(res.status).toBe(403);
+    expect(await json(res)).toMatchObject({ code: "not-allowed" });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toContain("remove-availability");
+    for (const secret of [TOKEN, PERSON, OWNER]) expect(logged).not.toContain(secret);
   });
 });
 

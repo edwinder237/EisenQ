@@ -7,6 +7,7 @@ import {
   connectCalendar,
   disconnectCalendar,
   disconnectSocle,
+  removeAvailability,
   whenFree,
   type AvailabilityDeps,
 } from "~/server/availability";
@@ -50,7 +51,7 @@ function recorded(name: string): Response {
 const noContent = () => new Response(null, { status: 204 });
 
 /** Socle, answering each "METHOD path" with a recorded answer. Anything else fails the test. */
-function socle(answers: Record<string, string | (() => Response)>) {
+function socle(answers: Record<string, string | (() => Response | Promise<Response>)>) {
   const calls: { key: string; body: unknown }[] = [];
   const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const key = `${init?.method} ${new URL(url instanceof Request ? url.url : url.toString()).pathname}`;
@@ -295,10 +296,108 @@ describe("When am I free?", () => {
 });
 
 describe("Disconnect Socle", () => {
-  it("deletes the token from EisenQ, and calls nothing", async () => {
-    await disconnectSocle(OWNER);
+  const SOURCES = [`DELETE ${PEOPLE}/sources/calendar-1`, `DELETE ${PEOPLE}/sources/calendar-2`];
+
+  it("disconnects both calendars in Socle first, then deletes the token", async () => {
+    // Whether the token was still saved as each calendar was disconnected.
+    const tokenSaved: boolean[] = [];
+    const disconnected = async () => {
+      tokenSaved.push(await socleConnection.connected(OWNER));
+      return noContent();
+    };
+    const { deps, keys } = socle({ [SOURCES[0]!]: disconnected, [SOURCES[1]!]: disconnected });
+    expect(await disconnectSocle(OWNER, PERSON, deps)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(keys()).toEqual(SOURCES);
+    expect(tokenSaved).toEqual([true, true]);
+    expect(await socleConnection.connected(OWNER)).toBe(false);
+  });
+
+  it("counts a calendar that was never connected, or a person Socle doesn't have, as done", async () => {
+    const { deps } = socle({ [SOURCES[0]!]: "problem.404.person-not-found", [SOURCES[1]!]: "problem.404.person-not-found" });
+    expect(await disconnectSocle(OWNER, PERSON, deps)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(await socleConnection.connected(OWNER)).toBe(false);
+  });
+
+  it("keeps the token when Socle can't be reached, so no calendar is left being read", async () => {
+    const { deps, keys } = socle({ [SOURCES[0]!]: noContent, [SOURCES[1]!]: "problem.503.availability-unavailable" });
+    expect(await disconnectSocle(OWNER, PERSON, deps)).toMatchObject({ kind: "trouble", code: "socle-unreachable" });
+    expect(keys().filter((key) => key === SOURCES[0])).toHaveLength(1);
+    expect(await socleConnection.connected(OWNER)).toBe(true);
+    // The next press finishes it.
+    const again = socle({ [SOURCES[0]!]: "problem.404.person-not-found", [SOURCES[1]!]: noContent });
+    expect(await disconnectSocle(OWNER, PERSON, again.deps)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(await socleConnection.connected(OWNER)).toBe(false);
+  });
+
+  it("deletes a token Socle no longer takes, and says the calendars weren't disconnected", async () => {
+    for (const refusal of ["problem.401.invalid-token", "problem.403.insufficient-scope"]) {
+      await socleConnection.save(OWNER, REFRESH);
+      const { deps, keys } = socle({ [SOURCES[0]!]: refusal });
+      expect(await disconnectSocle(OWNER, PERSON, deps), refusal).toEqual({ kind: "ok", calendarsDisconnected: false });
+      // It stops at the first refusal.
+      expect(keys()).toEqual([SOURCES[0]]);
+      expect(await socleConnection.connected(OWNER)).toBe(false);
+    }
+  });
+
+  it("as the app is wired today, deletes the token and calls nothing: the refresh isn't built", async () => {
+    expect(await disconnectSocle(OWNER, PERSON)).toEqual({ kind: "ok", calendarsDisconnected: false });
     expect(await socleConnection.connected(OWNER)).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("has nothing to do without a token", async () => {
+    await socleConnection.remove(OWNER);
+    const { deps, calls } = socle({});
+    deps.access = undefined;
+    expect(await disconnectSocle(OWNER, PERSON, deps)).toEqual({ kind: "ok", calendarsDisconnected: true });
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("Remove my availability from Socle", () => {
+  it("deletes the person in Availability with one call, and nothing in Contacts", async () => {
+    const { deps, calls } = socle({ [`DELETE ${PEOPLE}`]: noContent });
+    expect(await removeAvailability(OWNER, PERSON, deps)).toEqual({ kind: "ok" });
+    expect(calls).toEqual([{ key: `DELETE ${PEOPLE}`, body: undefined }]);
+    // Still connected to Socle: a calendar can be connected again.
+    expect(await socleConnection.connected(OWNER)).toBe(true);
+  });
+
+  it("counts a person Socle doesn't have as done", async () => {
+    const { deps } = socle({ [`DELETE ${PEOPLE}`]: "problem.404.person-not-found" });
+    expect(await removeAvailability(OWNER, PERSON, deps)).toEqual({ kind: "ok" });
+  });
+
+  it("says so when Socle didn't delete", async () => {
+    for (const [answer, code] of [
+      ["problem.503.availability-unavailable", "socle-unreachable"],
+      ["problem.401.invalid-token", "sign-in-again"],
+      ["problem.403.insufficient-scope", "not-allowed"],
+    ] as const) {
+      const { deps } = socle({ [`DELETE ${PEOPLE}`]: answer });
+      expect(await removeAvailability(OWNER, PERSON, deps), answer).toMatchObject({ kind: "trouble", code });
+    }
+  });
+
+  it("is never part of another action: only its own press deletes the person", async () => {
+    const answers = {
+      [`GET ${PEOPLE}`]: "person.200",
+      [`GET ${PEOPLE}/sources`]: "sources.200",
+      [`PUT ${PEOPLE}/sources/calendar-1`]: "source.calendar.pending.200",
+      [`POST ${PEOPLE}/sources/calendar-1/connect`]: "connect.200",
+      [`DELETE ${PEOPLE}/sources/calendar-1`]: noContent,
+      [`DELETE ${PEOPLE}/sources/calendar-2`]: noContent,
+      "POST /v1/availability/queries/entity-free": "entity-free.available.200",
+    };
+    const { deps, keys } = socle(answers);
+    await availabilityStatus(OWNER, PERSON, deps);
+    await connectCalendar(OWNER, PERSON, 1, ADDRESS, deps);
+    await whenFree(OWNER, PERSON, deps);
+    await disconnectCalendar(OWNER, PERSON, 1, deps);
+    await disconnectSocle(OWNER, PERSON, deps);
+    expect(keys()).not.toContain(`DELETE ${PEOPLE}`);
+    expect(keys().some((key) => key.includes("/contacts"))).toBe(false);
   });
 });
 

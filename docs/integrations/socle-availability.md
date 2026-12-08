@@ -40,7 +40,8 @@ keeps none of it.
 | Comes back from Google | The dashboard, at `?settings=availability&availability_connect=connected`, `refused` or `failed` | Nothing more: the screen opens and reads the sources again |
 | **Disconnect**, on a calendar | `DELETE /api/socle/availability/calendars/{1 or 2}` | `DELETE …/sources/calendar-{n}` |
 | **Ask Socle**, under "When am I free?" | `POST /api/socle/availability/free` | `POST /queries/entity-free`: one question, from now to 7 days ahead, stretches of 15 minutes or more |
-| **Disconnect Socle** | `DELETE /api/socle/connection` | Nothing. EisenQ deletes its token |
+| **Disconnect Socle** | `DELETE /api/socle/connection` | `DELETE …/sources/calendar-1` and `…/calendar-2` first. Then EisenQ deletes its token |
+| **Remove my availability**, after a confirmation | `DELETE /api/socle/availability` | `DELETE /people/{id}` |
 
 All Socle paths are under `https://socle-services.app/v1/availability`. Every call goes
 **from EisenQ's server**: Socle has no CORS, and the token never reaches the page.
@@ -56,9 +57,16 @@ link, then sends the whole page to it. Socle sends the page back to the dashboar
 - **It never writes over a person.** The ID is Marc's Contacts person ID, so the person may
   already exist in Socle. EisenQ registers it (label `person` and the time zone from
   EisenQ's settings) only when Socle answers that it has no such person.
-- **Disconnect Socle doesn't stop Socle.** It deletes EisenQ's token. A calendar connected
-  in Socle stays connected, and read, until it's disconnected. The screen says so before
-  the person confirms.
+- **Disconnect Socle stops Socle first.** It disconnects both calendars in Socle (deletes
+  the two calendar sources), then deletes EisenQ's token (Marc, 2026-12-08). If Socle can't
+  be reached, nothing is deleted and the person tries again, so no calendar is left being
+  read behind a deleted token. One exception: when Socle no longer takes the token, no
+  later try can work, so the token is deleted anyway and the screen says the calendars
+  weren't disconnected.
+- **Remove my availability from Socle** deletes the person in Availability, with their
+  calendars' busy time and Socle's access to them. It can't be undone. Only the owner's own
+  press does it, after a confirmation: no other action, and nothing automatic, calls it.
+  EisenQ never calls Contacts, so the contact isn't touched. The token stays.
 - **Retries.** A 503 is tried twice more at most (after 2 s, then 5 s). An answer that
   doesn't close is asked again once.
 - **Logs** hold the status, the problem's type and Socle's request ID. Nothing else.
@@ -122,11 +130,11 @@ From legal's review on edwinder237/socle#297, which read the first version, befo
 | --- | --- | --- |
 | E1 | Owner only, by a server setting | **Met.** Two settings; either unset, nobody sees it |
 | E2 | The client as requested: confidential, PKCE, one Production redirect URI, four scopes | Socle's and Marc's part. EisenQ's side comes with the sign-in. The redirect URI stays `https://www.eisenq.app/api/socle/callback` |
-| E3 | A made-up first try, ending with `DELETE /people/{id}` | **Not possible from the screen yet.** A random UUID in `SOCLE_OWNER_PERSON_ID` gives the made-up person, but the beta registers a person only when a calendar is connected, and has no delete |
+| E3 | A made-up first try, ending with `DELETE /people/{id}` | **Partly.** A random UUID in `SOCLE_OWNER_PERSON_ID` gives the made-up person, and "Remove my availability" is the delete. But the beta registers a person only when a calendar is connected, so with no calendar there's nobody to ask about yet |
 | E4 | Marc connects by his own hand, and reports what Google's page showed | Marc's. The screen tells him when to press Cancel |
 | E5 | Keeps, sends and logs no more than the note says. `no-store` on answers and links. Tests prove what a log line holds | **Met.** `src/server/availability.test.ts` checks every recorded problem; `src/app/api/socle/availability.test.ts` checks the routes |
 | E6 | Made-up test data only | **Met** |
-| E7 | Revoke the refresh token on sign-out and at account deletion. "Remove my availability from Socle" before deleting the account | **Not met.** Revoking comes with the sign-in. "Remove" isn't built: Marc's call |
+| E7 | Revoke the refresh token on sign-out and at account deletion. "Remove my availability from Socle" before deleting the account | **Partly.** "Remove" is built, and the screen says to press it before deleting the account. Revoking comes with the sign-in. Account deletion itself doesn't call Socle yet |
 | E8 | The note replaced by legal's text. No `/privacy` section for the beta | **Met,** with the beta's differences listed under it |
 
 ## Not in the beta
@@ -134,9 +142,9 @@ From legal's review on edwinder237/socle#297, which read the first version, befo
 - **Working hours.** The person is registered with a time zone only. If Marc already has
   working hours in Socle, they stay as they are.
 - **Suggesting a time on a task.** "When am I free?" lives on the Availability screen only.
-- **"Remove my availability from Socle"** (deleting the person in Availability). The prep
-  planned it and legal's E7 asks for it. The beta's brief listed three screens and nothing
-  else, and it can't be undone, so it waits for Marc's word.
+- **Account deletion calling Socle.** Deleting the EisenQ account erases the token with the
+  rest. It doesn't disconnect the calendars or delete the person: the owner presses "Remove
+  my availability" first (legal's E7). It needs the refresh, so it comes after the sign-in.
 - Groups, roles, things, pushed blocks, overrides, free-now, MCP tools.
 
 ## Open points

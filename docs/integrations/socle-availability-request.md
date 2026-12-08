@@ -6,8 +6,8 @@ that version there: approve with conditions E1 to E8
 ([where the beta stands on each](socle-availability.md#legals-conditions-and-where-the-beta-stands)).
 
 **The text below is newer than what was sent.** It describes the beta as built, which is
-narrower in four rows: what it does, what it keeps, how it deletes, and question 4. Socle
-hasn't seen these changes. Nothing here holds a secret, a token or a real person's details.
+different in three rows: what it does, what it keeps and how it deletes. Socle hasn't seen
+these changes. Nothing here holds a secret, a token or a real person's details.
 
 The plan behind it: [`socle-availability.md`](socle-availability.md). The privacy note:
 [`../privacy/socle-availability.md`](../privacy/socle-availability.md).
@@ -22,7 +22,7 @@ The plan behind it: [`socle-availability.md`](socle-availability.md). The privac
 | **Public or confidential** | Confidential: EisenQ has its own server, which makes every call. The secret stays in 1Password and Vercel. PKCE on every sign-in as well. It uses Availability's own routes, not MCP |
 | **The scopes** | `availability:read` (read the person and the sources, ask the question), `availability:write` (register the person and the sources, delete them), `availability:calendars` (register a calendar source, ask for the connect link), and `offline_access` for a refresh token. Nothing else |
 | **Where it runs, what it keeps, its logs, any AI use** | **Runs** on EisenQ's server on Vercel. The browser never calls Socle. **Keeps,** for that one account: the person's Socle refresh token, encrypted. The person's ID is a server setting, not in the database. It keeps no calendar data, no busy or free time, no answer, no connect link and no Google account address. **Logs** the status, the problem's type and the request ID only. **AI:** none. An answer never goes to EisenQ's assistant, its AI connectors (MCP), a notification, an export or analytics |
-| **How it deletes a contact's availability** | EisenQ has no contacts and deletes none. "Disconnect" on a calendar deletes that source (`DELETE …/sources/{sourceId}`). "Disconnect Socle" and deleting the EisenQ account delete EisenQ's token. In the beta EisenQ never deletes the person: he is the owner's own Contacts person, so that stays with the owner, in Socle |
+| **How it deletes a contact's availability** | EisenQ has no contacts and deletes none. "Remove my availability from Socle" deletes the one person with `DELETE /people/{id}`, after a confirmation, on the owner's own press only. "Disconnect" on a calendar deletes that source (`DELETE …/sources/{sourceId}`). "Disconnect Socle" deletes both calendar sources, then EisenQ's token. Deleting the EisenQ account erases the token and doesn't call Socle yet: the owner removes his availability first |
 
 What EisenQ expects back: its client ID, and word that its line in Socle's code is deployed.
 
@@ -50,10 +50,10 @@ the contract with SHA-256 `e854fd78…a5529e`.
    so EisenQ plans to make none. Is that fine for the check?
 3. **The same name twice.** EisenQ's notifications key may already go by `eisenq`. If a
    sign-in client can't share it, EisenQ takes `eisenq-web`.
-4. **Calendars left connected.** "Disconnect Socle" and deleting the EisenQ account delete
-   EisenQ's token and nothing in Socle. A calendar still connected stays read until the
-   owner disconnects it, in EisenQ first or in Socle. EisenQ says so before he confirms.
-   Is that acceptable while the owner is the only person?
+4. **When Socle can't be reached as an EisenQ account is deleted.** Answered by legal on
+   edwinder237/socle#297: acceptable while the owner is the only person, if he removes his
+   availability in EisenQ first. In the beta the deletion doesn't call Socle at all yet, so
+   that press is what removes it.
 
 ## What EisenQ follows, from the guide's rules
 

@@ -78,6 +78,9 @@ const REASONS: Record<string, string> = {
 };
 const reasonLabel = (reason: string) => REASONS[reason] ?? "Not available";
 
+const CALENDARS_LEFT =
+  "Socle is disconnected, but EisenQ couldn't disconnect your calendars first: Socle no longer accepts its token. If a calendar was connected, connect Socle again and disconnect it here.";
+
 function returnMessage(returned: CalendarReturn): { text: string; good: boolean } {
   if (returned.outcome === "connected")
     return { text: "Calendar connected. Socle reads it in the next few minutes.", good: true };
@@ -131,6 +134,8 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
   const [formError, setFormError] = useState("");
   const [answer, setAnswer] = useState<FreeAnswer | null>(null);
   const [askError, setAskError] = useState("");
+  // Stays on the screen: what Disconnect Socle couldn't do.
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -204,29 +209,55 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
   };
 
   const disconnectSocle = async () => {
-    const stillReading = status?.calendars?.some((c) => c.state !== "none") ?? false;
     const sure = await confirm({
       title: "Disconnect Socle?",
-      message: stillReading
-        ? "EisenQ deletes its Socle token. Socle keeps reading the calendars connected here until you disconnect each one: do that first if you want it to stop."
-        : "EisenQ deletes its Socle token. You can connect again later.",
+      message: "EisenQ disconnects both calendars in Socle, so Socle stops reading them, then deletes its Socle token. You can connect again later.",
       confirmLabel: "Disconnect Socle",
       destructive: true,
     });
     if (!sure) return;
     setBusy(true);
+    setNotice("");
     try {
       const res = await fetch("/api/socle/connection", { method: "DELETE" });
       if (!res.ok) {
         toast.error(await errorOf(res, "Couldn't disconnect Socle."));
         return;
       }
-      toast.success("Socle disconnected");
+      const { calendarsDisconnected } = (await res.json().catch(() => ({}))) as { calendarsDisconnected?: unknown };
+      if (calendarsDisconnected === false) setNotice(CALENDARS_LEFT);
+      else toast.success("Socle disconnected");
       setAnswer(null);
       setConnecting(null);
       await load();
     } catch {
       toast.error("Couldn't disconnect Socle.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeAvailability = async () => {
+    const sure = await confirm({
+      title: "Remove your availability from Socle?",
+      message: "Socle deletes you from Availability now: your working hours, your calendars' busy time and its access to them. Your contact isn't touched. This can't be undone.",
+      confirmLabel: "Remove my availability",
+      destructive: true,
+    });
+    if (!sure) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/socle/availability", { method: "DELETE" });
+      if (!res.ok) {
+        toast.error(await errorOf(res, "Couldn't remove your availability."));
+        return;
+      }
+      toast.success("Your availability was removed from Socle");
+      setAnswer(null);
+      setConnecting(null);
+      await load();
+    } catch {
+      toast.error("Couldn't remove your availability.");
     } finally {
       setBusy(false);
     }
@@ -265,6 +296,11 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
       {came && (
         <p role="status" className="text-[12.5px] rounded-[10px] mt-3" style={{ padding: "9px 12px", background: "var(--tint)", color: came.good ? "var(--ink2)" : "var(--tag-fg)" }}>
           {came.text}
+        </p>
+      )}
+      {notice && (
+        <p role="alert" className="text-[12.5px] rounded-[10px] mt-3" style={{ padding: "9px 12px", background: "var(--tint)", color: "var(--tag-fg)" }}>
+          {notice}
         </p>
       )}
       {loadError && <p role="alert" className="text-[12.5px] mt-3" style={{ color: "var(--tag-fg)" }}>{loadError}</p>}
@@ -415,6 +451,17 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
               )}
             </div>
           )}
+        </Section>
+      )}
+
+      {status?.connected && status.calendars && (
+        <Section title="Remove my availability from Socle">
+          <p className={NOTE} style={{ color: "var(--muted)" }}>
+            Socle deletes you from Availability: your working hours, your calendars&apos; busy time and its access to them. Your contact isn&apos;t touched. Do this before you delete your EisenQ account, and the same day if you ever delete your own contact in Socle.
+          </p>
+          <button type="button" onClick={() => void removeAvailability()} disabled={busy} className={`${QUIET} mt-3`} style={{ ...QUIET_STYLE, color: "var(--tag-fg)" }}>
+            Remove my availability
+          </button>
         </Section>
       )}
     </div>

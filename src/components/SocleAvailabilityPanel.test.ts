@@ -47,6 +47,20 @@ describe("the rules, in the code", () => {
     expect(panel).not.toMatch(/socle-services|clerk\.socle/);
   });
 
+  it("asks before it removes the availability or disconnects Socle, and says what can't be undone", () => {
+    const remove = panel.slice(panel.indexOf("const removeAvailability = async"), panel.indexOf("const ask = async"));
+    expect(remove.indexOf("await confirm(")).toBeGreaterThan(-1);
+    expect(remove.indexOf("await confirm(")).toBeLessThan(remove.indexOf('fetch("/api/socle/availability", { method: "DELETE" })'));
+    expect(remove).toContain("if (!sure) return;");
+    expect(remove).toContain("This can&apos;t be undone".replace("&apos;", "'"));
+    expect(remove).toContain("Your contact isn't touched.");
+    const disconnect = panel.slice(panel.indexOf("const disconnectSocle = async"), panel.indexOf("const removeAvailability = async"));
+    expect(disconnect.indexOf("await confirm(")).toBeLessThan(disconnect.indexOf('fetch("/api/socle/connection"'));
+    // Nothing presses either for the person: each has one caller, a button's onClick.
+    expect(panel.match(/removeAvailability\(\)/g)).toHaveLength(1);
+    expect(panel.match(/disconnectSocle\(\)/g)).toHaveLength(1);
+  });
+
   it("leaves the page to connect: no popup, no timer, nothing kept in the browser", () => {
     expect(panel).toContain("window.location.assign(");
     expect(panel).not.toMatch(/window\.open|target="_blank"/);

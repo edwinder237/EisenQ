@@ -267,7 +267,59 @@ export async function whenFree(
   };
 }
 
-/** "Disconnect Socle": deletes the person's token from EisenQ. Nothing in Socle changes. */
-export async function disconnectSocle(userId: string): Promise<void> {
+/**
+ * "Remove my availability from Socle": deletes the person in Availability, at
+ * once, with their calendars' busy time, Socle's access to those calendars and
+ * anything else Availability holds about them. It can't be undone. Contacts
+ * isn't called: the contact itself isn't touched. EisenQ's token stays, so
+ * the person can connect a calendar again.
+ */
+export async function removeAvailability(
+  userId: string,
+  personId: string,
+  deps: AvailabilityDeps = {},
+): Promise<{ kind: "ok" } | Trouble> {
+  const client = await open(userId, deps);
+  if (isTrouble(client)) return client;
+  const deleted = await client.deletePerson(personId);
+  // Already gone counts as done.
+  if (deleted.kind === "ok" || notFound(deleted, "person-not-found")) return { kind: "ok" };
+  return troubleFrom(deleted);
+}
+
+/** The failures a second try can't fix: Socle no longer takes this token, or EisenQ can't make one. */
+const TOKEN_NO_USE: readonly TroubleCode[] = ["sign-in-not-ready", "sign-in-again", "not-allowed"];
+
+/**
+ * "Disconnect Socle": first disconnects both calendars in Socle (deletes the
+ * two calendar sources, so Socle stops reading them), then deletes the
+ * person's token from EisenQ.
+ *
+ * - Socle can't be reached, or fails: the token stays and the person tries
+ *   again, so a calendar is never left being read behind a deleted token.
+ * - Socle no longer takes the token: no later try can work, so the token is
+ *   deleted anyway and the answer says the calendars weren't disconnected.
+ */
+export async function disconnectSocle(
+  userId: string,
+  personId: string,
+  deps: AvailabilityDeps = {},
+): Promise<{ kind: "ok"; calendarsDisconnected: boolean } | Trouble> {
+  const client = await open(userId, deps);
+  // No token saved: nothing to disconnect.
+  if (isTrouble(client) && client.code === "not-connected") return { kind: "ok", calendarsDisconnected: true };
+
+  let failed: Trouble | null = isTrouble(client) ? client : null;
+  if (!isTrouble(client)) {
+    for (const slot of CALENDAR_SLOTS) {
+      const deleted = await client.deleteSource(personId, sourceId(slot));
+      if (deleted.kind === "ok" || notFound(deleted, "source-not-found", "person-not-found")) continue;
+      failed = troubleFrom(deleted);
+      break;
+    }
+  }
+  if (failed && !TOKEN_NO_USE.includes(failed.code)) return failed;
+
   await socleConnection.remove(userId);
+  return { kind: "ok", calendarsDisconnected: !failed };
 }
