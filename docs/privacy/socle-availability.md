@@ -1,101 +1,129 @@
 # Privacy note: EisenQ and Socle's Availability
 
-**For EisenQ's own legal review.** One page, about a beta for one account
-([how it's built](../integrations/socle-availability.md)). Marc approved the first version
-on 2026-12-08. The beta is narrower in four places, listed at the end: they need his yes
-too. Nothing real goes in before Socle's own review and Marc's yes.
+**Reviewed** by Socle's legal on edwinder237/socle#297, 2026-12-08, and approved by Marc as
+reviewed. One page, about a feature that is planned and not built
+([the plan](../integrations/socle-availability.md)). Nothing real goes in before Socle lists
+EisenQ's client and Marc says yes at the time.
 
-**What it does.** EisenQ shows its owner when he's free. To know, it asks
-Socle, which reads the busy time of up to 2 of his Google calendars. **For the owner's
-account only:** no other EisenQ account sees the feature.
+**What it does.** EisenQ suggests when to do a task. To know when its owner is free, it asks
+Socle's Availability, which reads the busy time of up to 2 of his own Google calendars. **For
+the owner's account only** (the one account a server setting names): no other EisenQ account
+sees the feature, and no one else's data goes in.
 
-**The short version: EisenQ keeps no calendar data. Socle holds it.**
+**The short version: EisenQ keeps no calendar data. Socle holds it, and reads Google through
+Nylas.**
 
 ## What EisenQ stores
 
 | What | Where | Until |
 | --- | --- | --- |
-| The person's Socle refresh token | EisenQ's database, encrypted (AES-256-GCM, key in Vercel and 1Password), read only by the server, never logged | "Disconnect Socle", or the account is deleted |
-| The sign-in's one-time check values. *Not built yet: comes with the sign-in* | An encrypted cookie only the server reads | 10 minutes |
+| The owner's Socle access and refresh tokens | EisenQ's database, encrypted (AES-256-GCM), read only by the server | "Sign out of Socle", or the account is deleted |
+| The owner's person ID in Availability (a UUID, no name in it) | EisenQ's database | "Remove my availability from Socle", or the account is deleted |
+| The sign-in's one-time check values | An encrypted cookie only the server reads | 10 minutes |
 
-Database backups hold the token until the backups expire. Nothing else is stored. The
-access token it's exchanged for lives in the server's memory for one request.
-
-**A setting, not stored data:** the owner's ID in Availability (his Contacts person ID, a
-UUID with no name in it) is a server setting in Vercel. It's never in the database, the
-page, an address or a log.
+Database backups hold the first two until the backups expire. Nothing else is stored.
 
 **Never stored by EisenQ:** an event, a title, a place, a guest, a busy or free time, Socle's
-answer, the Google account's address, Google's sign-in link, a Google token. EisenQ never
-talks to Google: Socle does.
+answer, the Google account's address, the connect link, a Google token. EisenQ's server never
+talks to Google or Nylas: Socle does. The owner's browser opens Nylas's and Google's sign-in
+pages through the connect link.
 
 ## What EisenQ shows, to the signed-in owner only
 
-- His free stretches for the next 7 days, when he asks.
+- His free stretches for the next 7 days, and suggested times for a task.
 - Why a time isn't free: a reason word and a time range, such as "busy, 10:00 to 12:00".
   Never what the event is: Socle doesn't have that either.
 - Each calendar as "Calendar 1" or "Calendar 2", with its status and when Socle last read it.
 - "Can't tell", never "free", when Socle couldn't read a calendar.
 
 An answer lives in the open page's memory and goes when the page closes. It isn't written to
-the database, the browser's storage, a log, analytics, a notification or an export.
+the database, the browser's storage, a log, analytics, an error report, a notification or an
+export. EisenQ's routes that carry an answer or a connect link tell the browser not to keep it.
 
 ## What EisenQ sends, and to whom
 
 | To | What | Why |
 | --- | --- | --- |
-| Socle | The person's ID, the label `person` and his time zone. Only if Socle doesn't have him yet | To register him |
-| Socle | The Google account's address, typed at each connect and passed on once | So Socle refuses any other account. Socle keeps only a hash |
+| Socle | The person ID, the label `person`, the owner's time zone and working hours | To register him |
+| Socle | The Google account's address, typed at each connect and passed on once | So Socle refuses any other account. Socle keeps a hash of it for the link. Once the calendar is connected, Socle and Nylas keep the account's address itself, because reading the busy time needs it, until the calendar is removed |
 | Socle | A time window and a length in minutes | The question. Never a task's title, text or ID |
 
-Every call goes from EisenQ's server, never from the browser. **Socle** holds the person
-and the calendars' busy time, and its own review covers what it keeps and for
-how long. Socle reads Google through **Nylas** today, which is Socle's provider, not EisenQ's.
-**EisenQ adds no provider and no paid service.**
+Every call goes from EisenQ's server, never from the browser. **Socle** holds the person, the
+working hours, each calendar's address and connection, and busy time from a day back to 14 days
+ahead, with a change log of IDs only for 12 months. Its own review covers what it keeps and
+for how long. **Signing in to Socle** goes through Socle's Clerk, which keeps the owner's consent
+to EisenQ and the tokens it issues. Socle reads Google through **Nylas**, which is Socle's
+provider, not EisenQ's. Nylas runs on its free plan, which Nylas describes as for testing: if
+Nylas stops reading a calendar, EisenQ shows "can't tell". Socle, its Clerk and Nylas are in the
+United States. **EisenQ adds no provider and no paid service.**
 
 **Logs:** the status, the problem's type and Socle's request ID. Never a token, an ID, a
 time, an address or the link. EisenQ's own addresses carry "calendar 1" or "2" at most, and
 the return from Google carries one word (connected, refused or failed) and, when it failed, a
-fixed reason word.
+fixed reason word. The return from Socle's sign-in carries a one-time code that is spent once
+used, and Vercel's request log keeps it about a day.
 
-**AI:** none. An answer never reaches EisenQ's assistant, Gemini, or the AI connectors (MCP).
+**AI:** none. An answer never reaches EisenQ's assistant, Gemini, the AI connectors (MCP) or a
+Claude session working on EisenQ. Suggestions are plain rules. Tests and recordings hold
+made-up data only, never the owner's real calendar.
 
 ## Deleting
 
-- **Disconnect, on a calendar:** Socle deletes its busy time at once and its access just
-  after. The owner then removes the access in his Google Account, where it shows under the
-  name Google's consent page showed, not "EisenQ" or "Socle". EisenQ tells him so.
-- **Disconnect Socle:** EisenQ deletes the token. Nothing in Socle changes: a calendar still
-  connected stays read until it's disconnected. EisenQ says so before he confirms.
-- **Delete the EisenQ account:** EisenQ erases everything of the account as it does today,
-  the token included. Nothing in Socle changes.
-- **The person in Socle:** EisenQ never deletes him. He is the owner's own Contacts person,
-  which other apps may use. The owner deletes him in Socle, as its guide says.
+- **Remove a calendar:** Socle deletes its busy time at once, and its access at Nylas just
+  after. The owner then removes the access in his Google Account, where it shows under the name
+  Google's consent page showed, not "EisenQ" or "Socle". EisenQ tells him so.
+- **Remove my availability from Socle:** Socle deletes the person, its calendars' busy time
+  and their access at Nylas. EisenQ erases the ID. Socle's change log keeps its rows, IDs only,
+  for 12 months.
+- **Sign out of Socle:** EisenQ revokes the refresh token at Socle's sign-in, where that's
+  offered, and erases both tokens.
+- **Delete the EisenQ account:** the owner removes his availability first. The deletion also
+  asks Socle to delete the person, then erases everything of the account as it does today,
+  tokens included. If Socle can't be reached then, EisenQ erases its own data anyway and logs
+  the outcome without any ID. The owner then removes the access in his Google Account the same
+  day, and deletes what's left in Socle by Socle's runbook.
 
-## What the owner must be told, in the app
+## What the owner is told, in the app
 
-- Google's consent page says "see and download": that is Google's wording for calendar read
-  access. Socle reads busy time only.
-- Only each account's primary calendar counts, a day back to 14 days ahead, and an answer
-  can be an hour behind. So "free" can be wrong.
-- Disconnecting Socle doesn't stop Socle reading a calendar that's still connected.
+- Before the Google sign-in: Nylas may show its own notice first, and Google's consent page
+  says "see and download". That's Google's wording for calendar read access: Socle reads busy
+  time only. If the page asks for anything more than calendars and sign-in identity (mail,
+  contacts, files), press Cancel.
+- Only each account's primary calendar counts, a day back to 14 days ahead. Private events
+  count as busy, events marked free don't, and an invitation not yet answered counts as busy.
+  An answer can be an hour behind. So "free" can be wrong.
+- To disconnect fully: remove the calendar here, then remove the access in the Google Account.
 
-All three are on the screen.
+## Decided on review (edwinder237/socle#297)
 
-## What changed since the version Marc approved
-
-1. **One token, not two.** Only the refresh token is stored. The access token isn't.
-2. **The person's ID is a setting,** not stored data.
-3. **No "Remove my availability from Socle".** EisenQ doesn't delete the person, by button
-   or when the account is deleted, because he is the owner's shared Contacts person.
-4. **No working hours, no suggested times.** The beta sends a time zone and shows free time.
-
-## For legal to decide
-
-1. Does `/privacy` need a section on this before real use, while only the owner uses it?
-2. After "Disconnect Socle" or an account deletion, Socle keeps reading a calendar that was
-   left connected, until the owner disconnects it in Socle. Acceptable, with the warning?
-3. Anything to add to the in-app wording above?
+1. **/privacy:** no section for the beta, while only the owner's account sees the feature. It
+   gets one, after a new review, before any other account sees it.
+2. **Socle unreachable at account deletion:** acceptable while the owner is the only person,
+   as "Deleting" says.
+3. **In-app wording:** as above.
 
 *Not part of this: EisenQ's older "Calendar feeds" (iCal addresses the person pastes) is a
 separate feature and doesn't change.*
+
+---
+
+## Where the beta, as built, differs from the note above
+
+*Added by EisenQ on 2026-12-08, after the review. Not part of legal's text, and not reviewed.
+The note above is legal's, word for word. Each line below is closed by changing the code or
+by a new review: Marc decides which.*
+
+| The note says | The beta today | What closes it |
+| --- | --- | --- |
+| "Planned and not built" | The screen, the routes and the token store are built. The sign-in and the refresh aren't: nothing calls Socle yet | Nothing: the note was written before the beta |
+| EisenQ stores the access and refresh tokens | The refresh token only. Nothing is stored yet, as there's no sign-in | Narrower. May change with Socle's shared client (edwinder237/socle#300) |
+| The person ID is in EisenQ's database | It's the server setting `SOCLE_OWNER_PERSON_ID`, in Vercel: Marc's instruction for the beta | Narrower |
+| Working hours go to Socle, and EisenQ suggests times for a task | The time zone only, and only if Socle doesn't have the person yet. Free time shows on the Availability screen | Narrower |
+| "Remove my availability from Socle" | **Not built.** EisenQ never deletes the person | Marc's call: asked on 2026-12-08 |
+| "Sign out of Socle" revokes the refresh token and erases both tokens | Named "Disconnect Socle". It deletes the token from EisenQ. No revoking yet | Comes with the sign-in (edwinder237/socle#299 says whether Clerk offers it) |
+| Deleting the EisenQ account asks Socle to delete the person first | It erases the token with the rest of the account. It doesn't call Socle | Needs the sign-in, and the answer on "Remove" |
+| "Remove a calendar" | Named "Disconnect". Same effect | Nothing |
+
+What the owner is told in the app is on the screen as the note lists it. The screen says
+"Socle's calendar provider" where the note says Nylas, so the wording holds if Socle changes
+how it reads calendars.

@@ -1,9 +1,13 @@
 # What EisenQ sends Socle: its request for a sign-in client
 
-**Not sent yet.** This is the text for EisenQ's issue in Socle's repository, labelled
-`needs-legal`, filled in as the guide's section "What to send Socle" asks. Marc approved
-EisenQ's privacy note. It goes once Marc says go. All of it is public: it holds no secret,
-no token and no real person's details.
+**Sent, in its first version.** Socle's main session opened edwinder237/socle#297 on
+2026-12-08 with this file's text as it stood at commit `a8c2e47`. Socle's legal reviewed
+that version there: approve with conditions E1 to E8
+([where the beta stands on each](socle-availability.md#legals-conditions-and-where-the-beta-stands)).
+
+**The text below is newer than what was sent.** It describes the beta as built, which is
+narrower in four rows: what it does, what it keeps, how it deletes, and question 4. Socle
+hasn't seen these changes. Nothing here holds a secret, a token or a real person's details.
 
 The plan behind it: [`socle-availability.md`](socle-availability.md). The privacy note:
 [`../privacy/socle-availability.md`](../privacy/socle-availability.md).

@@ -30,6 +30,7 @@ export const TROUBLE_TEXT: Record<TroubleCode, string> = {
   "too-many-calendars": "Socle already holds 2 Google accounts for you. Disconnect one first.",
   "calendars-full": "Socle can't take another calendar right now.",
   "calendars-not-set-up": "Calendars aren't set up in Socle yet.",
+  "not-registered": "Socle doesn't have you yet. Connect a calendar first.",
   "socle-unreachable": "Socle can't be reached right now. Try again in a minute.",
   failed: "That didn't work. Try again.",
 };
@@ -43,6 +44,7 @@ const TROUBLE_STATUS: Record<TroubleCode, number> = {
   "too-many-calendars": 409,
   "calendars-full": 409,
   "calendars-not-set-up": 503,
+  "not-registered": 409,
   "socle-unreachable": 503,
   failed: 502,
 };

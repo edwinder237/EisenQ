@@ -47,6 +47,7 @@ export type TroubleCode =
   | "too-many-calendars"
   | "calendars-full"
   | "calendars-not-set-up"
+  | "not-registered"
   | "socle-unreachable"
   | "failed";
 
@@ -239,7 +240,11 @@ export async function whenFree(
     end: instant(new Date(now.getTime() + WINDOW_DAYS * 24 * 60 * 60 * 1000)),
     durationMinutes: SHORTEST_STRETCH_MINUTES,
   });
-  if (asked.kind !== "ok") return troubleFrom(asked);
+  if (asked.kind !== "ok") {
+    // Socle has no such person until a first calendar is connected.
+    if (notFound(asked, "person-not-found")) return { ...troubleFrom(asked), code: "not-registered" };
+    return troubleFrom(asked);
+  }
   const { window, result } = asked.value;
   const free = result.status === "available" || result.status === "available_fallback";
   return {

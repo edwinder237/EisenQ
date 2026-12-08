@@ -13,8 +13,12 @@ keeps none of it.
 - **Socle's guide** (complete on its own): edwinder237/socle,
   `docs/guides/domain/availability/README.md`, read on 2026-12-08 at commit `8a21279`.
 - **The contract:** https://socle-services.app/v1/openapi.json, downloaded the same day.
-- **The request to Socle:** [`socle-availability-request.md`](socle-availability-request.md). Not sent yet.
-- **The privacy note:** [`../privacy/socle-availability.md`](../privacy/socle-availability.md).
+- **The request to Socle:** [`socle-availability-request.md`](socle-availability-request.md),
+  open as edwinder237/socle#297 in its first version.
+- **The privacy note:** [`../privacy/socle-availability.md`](../privacy/socle-availability.md):
+  legal's text from that issue, and where the beta differs.
+- **Socle's record of the beta:** edwinder237/socle,
+  `docs/decisions/2026-12-08-beta-eisenq-availability.md`.
 
 ## Three things to know first
 
@@ -96,24 +100,43 @@ Unset either of the first two and the beta is off for everyone.
 ## The steps, and where it stops for Marc
 
 1. **Done:** the prep, then this beta without the sign-in.
-2. **Marc:** set `SOCLE_AVAILABILITY_ACCOUNT` and `SOCLE_OWNER_PERSON_ID` in Vercel.
-3. **Marc says go:** the request goes to Socle. *Stop: this changes Socle.*
-4. **Socle:** lists EisenQ's client, and merges `packages/socle-client`.
+2. **Done, by Socle's main session:** the request is edwinder237/socle#297, and legal
+   reviewed it.
+3. **Marc:** set `SOCLE_AVAILABILITY_ACCOUNT` and `SOCLE_OWNER_PERSON_ID` in Vercel, and
+   create EisenQ's client in Socle's Clerk from ops' steps (edwinder237/socle#298).
+4. **Socle:** lists EisenQ's client and fixes the two contract gaps (#299), and merges
+   `packages/socle-client` (#300).
 5. **Then:** the sign-in and the refresh, in EisenQ.
-6. **Live test with Marc.** *Stop: this touches his real calendars, so only with him.*
-   Connect Socle, connect a calendar, ask "when am I free?", and check the answer against
-   his calendar. Then Disconnect on the calendar, and Disconnect Socle.
+6. **A made-up first try** (legal's E3): a random ID that exists nowhere, no calendar.
+7. **Live test with Marc.** *Stop: this touches his real calendars, so only with his yes at
+   the time, and by his own hand (legal's E4).* Connect Socle, connect a calendar, ask
+   "when am I free?", and check the answer against his calendar.
 
 Nothing here costs money on EisenQ's side: no new provider, no new paid service.
+
+## Legal's conditions, and where the beta stands
+
+From legal's review on edwinder237/socle#297, which read the first version, before the beta.
+
+| # | In short | The beta |
+| --- | --- | --- |
+| E1 | Owner only, by a server setting | **Met.** Two settings; either unset, nobody sees it |
+| E2 | The client as requested: confidential, PKCE, one Production redirect URI, four scopes | Socle's and Marc's part. EisenQ's side comes with the sign-in. The redirect URI stays `https://www.eisenq.app/api/socle/callback` |
+| E3 | A made-up first try, ending with `DELETE /people/{id}` | **Not possible from the screen yet.** A random UUID in `SOCLE_OWNER_PERSON_ID` gives the made-up person, but the beta registers a person only when a calendar is connected, and has no delete |
+| E4 | Marc connects by his own hand, and reports what Google's page showed | Marc's. The screen tells him when to press Cancel |
+| E5 | Keeps, sends and logs no more than the note says. `no-store` on answers and links. Tests prove what a log line holds | **Met.** `src/server/availability.test.ts` checks every recorded problem; `src/app/api/socle/availability.test.ts` checks the routes |
+| E6 | Made-up test data only | **Met** |
+| E7 | Revoke the refresh token on sign-out and at account deletion. "Remove my availability from Socle" before deleting the account | **Not met.** Revoking comes with the sign-in. "Remove" isn't built: Marc's call |
+| E8 | The note replaced by legal's text. No `/privacy` section for the beta | **Met,** with the beta's differences listed under it |
 
 ## Not in the beta
 
 - **Working hours.** The person is registered with a time zone only. If Marc already has
   working hours in Socle, they stay as they are.
 - **Suggesting a time on a task.** "When am I free?" lives on the Availability screen only.
-- **Deleting the person in Socle.** It's Marc's Contacts person, which other apps may use,
-  and deleting can't be undone. EisenQ offers no button for it, and deleting the EisenQ
-  account doesn't do it either. In Socle, the guide's "Deleting" covers it.
+- **"Remove my availability from Socle"** (deleting the person in Availability). The prep
+  planned it and legal's E7 asks for it. The beta's brief listed three screens and nothing
+  else, and it can't be undone, so it waits for Marc's word.
 - Groups, roles, things, pushed blocks, overrides, free-now, MCP tools.
 
 ## Open points

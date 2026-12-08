@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -281,6 +281,11 @@ describe("When am I free?", () => {
     expect(await whenFree(OWNER, PERSON, deps)).toMatchObject({ kind: "trouble", code: "sign-in-again" });
   });
 
+  it("says to connect a calendar first when Socle doesn't have the person", async () => {
+    const { deps } = socle({ [QUERY]: "problem.404.person-not-found" });
+    expect(await whenFree(OWNER, PERSON, deps)).toMatchObject({ kind: "trouble", code: "not-registered" });
+  });
+
   it("keeps nothing of the answer", async () => {
     const before = await stored();
     const { deps } = socle({ [QUERY]: "entity-free.available.200" });
@@ -294,5 +299,33 @@ describe("Disconnect Socle", () => {
     await disconnectSocle(OWNER);
     expect(await socleConnection.connected(OWNER)).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("what a failure leaves to log", () => {
+  const QUERY = "POST /v1/availability/queries/entity-free";
+  const problems = readdirSync(RECORDINGS)
+    .filter((file) => file.startsWith("problem."))
+    .map((file) => file.replace(/\.json$/, ""));
+
+  it("is the status, the problem's type and Socle's request ID, for every problem Socle can answer", async () => {
+    expect(problems.length).toBeGreaterThanOrEqual(9);
+    for (const name of problems) {
+      const asked = socle({ [QUERY]: name });
+      const connecting = socle({ [`GET ${PEOPLE}`]: name });
+      for (const result of [
+        await whenFree(OWNER, PERSON, asked.deps),
+        await connectCalendar(OWNER, PERSON, 1, ADDRESS, connecting.deps),
+      ]) {
+        expect(result.kind, name).toBe("trouble");
+        const { log } = result as { log?: Record<string, unknown> };
+        expect(Object.keys(log ?? {}).filter((key) => !["status", "type", "requestId"].includes(key)), name).toEqual([]);
+        // No token, ID, time, address or link: nothing of the request, and none of Socle's own words.
+        const text = JSON.stringify(result);
+        for (const secret of [TOKEN, REFRESH, PERSON, OWNER, ADDRESS, "2026-06", "https://", "detail", "title"]) {
+          expect(text, `${name}: ${secret}`).not.toContain(secret);
+        }
+      }
+    }
   });
 });

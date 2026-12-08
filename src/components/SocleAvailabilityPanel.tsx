@@ -356,7 +356,10 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
                     </div>
                     {formError && <p role="alert" className="text-[12px] mt-1.5" style={{ color: "var(--tag-fg)" }}>{formError}</p>}
                     <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
-                      Google&apos;s page says the app can &quot;see and download&quot; your calendars: that&apos;s Google&apos;s wording for read access. Socle reads busy time only, never a title, a place or a guest.
+                      Socle&apos;s calendar provider may show its own notice first. Google&apos;s page then says the app can &quot;see and download&quot; your calendars: that&apos;s Google&apos;s wording for read access. Socle reads busy time only, never a title, a place or a guest.
+                    </p>
+                    <p className={`${NOTE} mt-1.5`} style={{ color: "var(--ink3)" }}>
+                      If the page asks for anything more than your calendars and your sign-in identity (mail, contacts, files), press Cancel.
                     </p>
                   </form>
                 )}
@@ -364,8 +367,10 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
             ))}
           </div>
           <p className={`${NOTE} mt-3`} style={{ color: "var(--muted)" }}>
-            Only each account&apos;s main calendar counts, from a day back to 14 days ahead, and Socle reads it once an hour. So &quot;free&quot; can be wrong.
-            After disconnecting a calendar, remove the access at Google too: Google Account → Security → Your connections to third-party apps &amp; services. It&apos;s listed under the name Google&apos;s sign-in page showed.
+            Only each account&apos;s main calendar counts, from a day back to 14 days ahead. Private events count as busy, events marked free don&apos;t, and an invitation you haven&apos;t answered counts as busy. An answer can be an hour behind. So &quot;free&quot; can be wrong.
+          </p>
+          <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
+            To disconnect fully: disconnect the calendar here, then remove the access at Google too (Google Account → Security → Your connections to third-party apps &amp; services). It&apos;s listed under the name Google&apos;s sign-in page showed.
           </p>
         </Section>
       )}
