@@ -21,6 +21,14 @@ export const env = createEnv({
     // socleConfigFrom() in src/server/socle.ts turns notifications off otherwise.
     SOCLE_API_URL: z.string().url().optional(),
     SOCLE_API_KEY: z.string().optional(),
+    // Socle's Availability (docs/integrations/socle-availability.md): the
+    // adapter name EisenQ sends when it registers a calendar source. The one
+    // place that name is written. If Socle changes how it reads calendars,
+    // only this value changes: set the variable, or change the default here.
+    SOCLE_CALENDAR_ADAPTER: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{0,31}$/, "SOCLE_CALENDAR_ADAPTER must be a short lowercase word")
+      .default("nylas"),
     CRON_SECRET: z.string().optional(),
     // The signing secret of EisenQ's Clerk webhook for "user.deleted"
     // (POST /api/webhooks/clerk). Optional: without it the route answers 404.
@@ -76,6 +84,7 @@ export const env = createEnv({
     NODE_ENV: process.env.NODE_ENV,
     SOCLE_API_URL: process.env.SOCLE_API_URL,
     SOCLE_API_KEY: process.env.SOCLE_API_KEY,
+    SOCLE_CALENDAR_ADAPTER: process.env.SOCLE_CALENDAR_ADAPTER,
     CRON_SECRET: process.env.CRON_SECRET,
     CLERK_WEBHOOK_SIGNING_SECRET: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
     ACCOUNT_BACKSTOP_ERASE: process.env.ACCOUNT_BACKSTOP_ERASE,

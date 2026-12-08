@@ -1,0 +1,15 @@
+{
+  "origin": "Built from the contract's schema (Problem) and the guide's Errors table",
+  "status": 503,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72",
+    "content-type": "application/problem+json"
+  },
+  "body": {
+    "type": "https://socle-services.app/problems/availability-unavailable",
+    "title": "Service Unavailable",
+    "status": 503,
+    "detail": "Availability's database isn't reachable.",
+    "requestId": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  }
+}
