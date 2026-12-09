@@ -10,6 +10,7 @@ import {
   disconnectSocle,
   finishConnectSocle,
   removeAvailability,
+  setEventNames,
   startConnectSocle,
   whenFree,
   busyAhead,
@@ -25,6 +26,7 @@ import {
   PERSON,
   REFRESH,
   REQUEST_ID,
+  SCOPES_WITH_NAMES,
   SIGN_IN,
   fakeSocle,
   json,
@@ -61,6 +63,8 @@ const QUERY = "POST /v1/availability/queries/entity-free";
 const WHOAMI = "GET /v1/system/whoami";
 const SOURCES = [`DELETE ${PEOPLE}/sources/calendar-1`, `DELETE ${PEOPLE}/sources/calendar-2`] as const;
 const now = { now: () => NOW };
+const NAMES_SETTING = (slot: 1 | 2, method = "GET") => `${method} ${PEOPLE}/sources/calendar-${slot}/event-titles`;
+const NAMES = `GET ${PEOPLE}/event-titles`;
 
 const stored = async () => JSON.stringify(await userSettingsCollection.findOne({ userId: OWNER }));
 const connected = () => socleConnection.connected(OWNER);
@@ -85,19 +89,34 @@ describe("opening the screen", () => {
     expect(socle.calls).toEqual([]);
   });
 
-  it("shows each calendar's state and Socle's last read, with one call, sent with the person's own token", async () => {
-    const socle = fakeSocle({ [`GET ${PEOPLE}/sources`]: "sources.200" });
+  it("shows each calendar's state, Socle's last read and whether its event names are on, sent with the person's own token", async () => {
+    const socle = fakeSocle({ [`GET ${PEOPLE}/sources`]: "sources.200", [NAMES_SETTING(1)]: "event-titles.setting.off.200" });
     expect(await availabilityStatus(OWNER, PERSON)).toEqual({
       connected: true,
       signInReady: true,
       registered: true,
+      // Tokens from before EisenQ asked for event names don't carry their scope.
+      namesAllowed: false,
+      calendarProvider: "Adapter-from-the-setting",
       calendars: [
-        { slot: 1, state: "connected", lastReadAt: "2026-06-02T13:05:00Z" },
-        { slot: 2, state: "disconnected", lastReadAt: "2026-05-30T08:00:00Z" },
+        { slot: 1, state: "connected", lastReadAt: "2026-06-02T13:05:00Z", names: false },
+        { slot: 2, state: "disconnected", lastReadAt: "2026-05-30T08:00:00Z", names: null },
       ],
     });
-    expect(socle.calls).toEqual([{ key: `GET ${PEOPLE}/sources`, authorization: `Bearer ${ACCESS}`, body: undefined }]);
+    // The sources, then the setting of the one connected calendar: never a name.
+    expect(socle.calls).toEqual([
+      { key: `GET ${PEOPLE}/sources`, authorization: `Bearer ${ACCESS}`, body: undefined },
+      { key: NAMES_SETTING(1), authorization: `Bearer ${ACCESS}`, body: undefined },
+    ]);
     expect(socle.tokenCalls).toEqual([]);
+  });
+
+  it("says when the tokens carry event names' scope, and leaves a calendar's setting open when Socle can't say", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    fakeSocle({ [`GET ${PEOPLE}/sources`]: "sources.200", [NAMES_SETTING(1)]: "problem.503.availability-unavailable" });
+    const status = await availabilityStatus(OWNER, PERSON);
+    expect(status.namesAllowed).toBe(true);
+    expect(status.calendars?.map((calendar) => calendar.names)).toEqual([null, null]);
   });
 
   it("shows no calendar for a person Socle doesn't have yet, says so, and registers nobody", async () => {
@@ -105,8 +124,8 @@ describe("opening the screen", () => {
     const status = await availabilityStatus(OWNER, PERSON);
     expect(status.registered).toBe(false);
     expect(status.calendars).toEqual([
-      { slot: 1, state: "none", lastReadAt: null },
-      { slot: 2, state: "none", lastReadAt: null },
+      { slot: 1, state: "none", lastReadAt: null, names: null },
+      { slot: 2, state: "none", lastReadAt: null, names: null },
     ]);
     // Opening the screen only reads.
     expect(socle.keys()).toEqual([`GET ${PEOPLE}/sources`]);
@@ -211,6 +230,26 @@ describe("Connect Socle", () => {
     expect(socle.calls).toEqual([{ key: WHOAMI, authorization: `Bearer ${ACCESS}`, body: undefined }]);
     expect(socle.revoked).toEqual([]);
     expect(await stored()).not.toContain(REFRESH);
+  });
+
+  it("revokes the refresh token that a sign-in while connected replaced (Allow event names)", async () => {
+    await seedSocleTokens(OWNER);
+    const socle = fakeSocle({ [WHOAMI]: "whoami.200" });
+    const { started, back } = await leave();
+    expect(await finishConnectSocle(OWNER, back("code=made-up-code"), started.sealed)).toEqual({ kind: "ok" });
+    expect(socle.revoked).toEqual([REFRESH]);
+    expect(socle.calls).toEqual([{ key: WHOAMI, authorization: `Bearer ${NEW_ACCESS}`, body: undefined }]);
+    expect(await connected()).toBe(true);
+  });
+
+  it("stays connected with the new tokens when that revoke isn't confirmed, with only fixed words to log", async () => {
+    await seedSocleTokens(OWNER);
+    const socle = fakeSocle({ [WHOAMI]: "whoami.200" }, { revoke: () => new Response(null, { status: 500 }) });
+    const { started, back } = await leave();
+    const done = await finishConnectSocle(OWNER, back("code=made-up-code"), started.sealed);
+    expect(done).toEqual({ kind: "ok", log: { status: 0, type: "replaced-token-not-revoked" } });
+    expect(socle.calls).toEqual([{ key: WHOAMI, authorization: `Bearer ${NEW_ACCESS}`, body: undefined }]);
+    expect(await connected()).toBe(true);
   });
 
   it("ends the connection again when Socle doesn't list EisenQ's client: every call would be refused", async () => {
@@ -538,8 +577,129 @@ describe("Task Planning's busy time", () => {
         known: true,
         busy: [{ reason: "busy", start: "2026-06-02T10:00:00-04:00", end: "2026-06-02T12:00:00-04:00", calendar: 1 }],
         lastReadAt: "2026-06-02T09:05:00-04:00",
+        // These tokens don't carry event names' scope: Socle isn't asked for a name.
+        names: null,
+        namesAsked: false,
       },
     });
+  });
+
+  it("asks for the names behind that busy time, over the same window, once the tokens carry their scope", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const socle = fakeSocle({ [QUERY]: "entity-free.available.200", [NAMES]: "event-titles.200" });
+    const result = await busyAhead(OWNER, PERSON, now);
+    expect(socle.keys()).toEqual([QUERY, NAMES]);
+    expect(socle.calls[1]!.body).toBeUndefined();
+    expect(result).toMatchObject({
+      kind: "ok",
+      busy: {
+        namesAsked: true,
+        names: {
+          calendarsNotRead: 0,
+          events: [
+            { title: "Made-up clinic visit", start: "2026-06-02T14:00:00.000Z", end: "2026-06-02T15:00:00.000Z", allDay: false },
+            { title: "Quarterly planning", start: "2026-06-02T15:00:00.000Z", end: "2026-06-02T16:00:00.000Z", allDay: false },
+            { title: "Day off", start: "2026-06-08", end: "2026-06-09", allDay: true },
+          ],
+        },
+      },
+    });
+    expect(result).not.toHaveProperty("log");
+  });
+
+  it("shows busy time as before when the names can't be read, with only the status, the type and the request ID to log", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    fakeSocle({ [QUERY]: "entity-free.available.200", [NAMES]: "problem.503.calendars-not-set-up" });
+    expect(await busyAhead(OWNER, PERSON, now)).toEqual({
+      kind: "ok",
+      busy: {
+        from: "2026-06-02T09:00:00-04:00",
+        to: "2026-06-02T17:00:00-04:00",
+        known: true,
+        busy: [{ reason: "busy", start: "2026-06-02T10:00:00-04:00", end: "2026-06-02T12:00:00-04:00", calendar: 1 }],
+        lastReadAt: "2026-06-02T09:05:00-04:00",
+        names: null,
+        namesAsked: true,
+      },
+      log: { status: 503, type: "calendars-not-set-up", requestId: REQUEST_ID },
+    });
+  });
+
+  it("asks for no name when the busy time itself couldn't be read", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const socle = fakeSocle({ [QUERY]: "problem.404.person-not-found" });
+    expect(await busyAhead(OWNER, PERSON, now)).toMatchObject({ kind: "trouble", code: "not-registered" });
+    expect(socle.keys()).toEqual([QUERY]);
+  });
+
+  it("keeps no name: nothing of the answer is stored", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const before = await stored();
+    fakeSocle({ [QUERY]: "entity-free.available.200", [NAMES]: "event-titles.200" });
+    await busyAhead(OWNER, PERSON, now);
+    expect(await stored()).toBe(before);
+  });
+});
+
+describe("Show event names, on a calendar", () => {
+  it("turns them on in Socle with one call, once the tokens carry their scope", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const socle = fakeSocle({ [NAMES_SETTING(1, "PUT")]: "event-titles.setting.on.200" });
+    expect(await setEventNames(OWNER, PERSON, 1, true)).toEqual({ kind: "ok", show: true });
+    expect(socle.calls).toEqual([{ key: NAMES_SETTING(1, "PUT"), authorization: `Bearer ${ACCESS}`, body: { show: true } }]);
+  });
+
+  it("asks Socle nothing, and says to allow event names first, while the tokens don't carry the scope", async () => {
+    const socle = fakeSocle();
+    expect(await setEventNames(OWNER, PERSON, 1, true)).toEqual({ kind: "trouble", code: "names-not-allowed" });
+    expect(socle.calls).toEqual([]);
+  });
+
+  it("turns them off with the calendars scope alone, on either calendar", async () => {
+    const socle = fakeSocle({ [NAMES_SETTING(2, "PUT")]: "event-titles.setting.off.200" });
+    expect(await setEventNames(OWNER, PERSON, 2, false)).toEqual({ kind: "ok", show: false });
+    expect(socle.calls[0]).toMatchObject({ key: NAMES_SETTING(2, "PUT"), body: { show: false } });
+  });
+
+  it("counts a calendar Socle no longer has as off, and can't turn names on for it", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    fakeSocle({ [NAMES_SETTING(1, "PUT")]: "problem.404.source-not-found" });
+    expect(await setEventNames(OWNER, PERSON, 1, false)).toEqual({ kind: "ok", show: false });
+    expect(await setEventNames(OWNER, PERSON, 1, true)).toMatchObject({ kind: "trouble", code: "failed" });
+  });
+
+  it("says so when Socle refuses, with only the status, the type and the request ID to log", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    fakeSocle({ [NAMES_SETTING(1, "PUT")]: "problem.403.insufficient-scope" });
+    expect(await setEventNames(OWNER, PERSON, 1, true)).toEqual({
+      kind: "trouble",
+      code: "not-allowed",
+      log: { status: 403, type: "about:blank", requestId: REQUEST_ID },
+    });
+  });
+
+  it("is never part of another action: only its own press turns names on", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const socle = fakeSocle({
+      [`GET ${PEOPLE}/sources`]: "sources.200",
+      [NAMES_SETTING(1)]: "event-titles.setting.off.200",
+      [QUERY]: "entity-free.available.200",
+      [NAMES]: "event-titles.not-read.200",
+      [`GET ${PEOPLE}`]: "person.200",
+    });
+    await availabilityStatus(OWNER, PERSON);
+    await whenFree(OWNER, PERSON);
+    await busyAhead(OWNER, PERSON);
+    await addToAvailability(OWNER, PERSON);
+    expect(socle.keys().filter((key) => key.startsWith("PUT"))).toEqual([]);
+  });
+
+  it("keeps nothing in EisenQ", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const before = await stored();
+    fakeSocle({ [NAMES_SETTING(1, "PUT")]: "event-titles.setting.on.200" });
+    await setEventNames(OWNER, PERSON, 1, true);
+    expect(await stored()).toBe(before);
   });
 
   it("hands over the stretch Socle can't tell about, so it's never drawn as free", async () => {

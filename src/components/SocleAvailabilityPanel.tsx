@@ -23,9 +23,13 @@ type CalendarState = "none" | "waiting" | "connected" | "disconnected" | "unknow
 interface Status {
   connected: boolean;
   signInReady: boolean;
-  calendars: { slot: CalendarSlot; state: CalendarState; lastReadAt: string | null }[] | null;
+  calendars: { slot: CalendarSlot; state: CalendarState; lastReadAt: string | null; names?: boolean | null }[] | null;
   /** Whether Socle's Availability has the person. Absent when Socle couldn't be asked. */
   registered?: boolean;
+  /** Whether EisenQ holds Socle's permission for event names. Without it, the person signs in to Socle once more. */
+  namesAllowed?: boolean;
+  /** Socle's calendar provider, by name, for the words shown before event names go on. */
+  calendarProvider?: string;
   error?: string;
 }
 interface FreeAnswer {
@@ -55,6 +59,16 @@ export function availabilityReturnFrom(params: URLSearchParams): AvailabilityRet
   }
   return null;
 }
+
+/**
+ * What the person reads before turning a calendar's event names on, every
+ * time: legal's words, word for word (T10 on edwinder237/socle#317). The
+ * first sentence is the dialog's title, the rest its text. The provider's
+ * name comes from the server, which reads it from the adapter's one setting.
+ */
+export const EVENT_NAMES_QUESTION = "Show event names from this calendar?";
+export const eventNamesWords = (provider: string) =>
+  `Socle will read each event's name through ${provider}, its calendar provider, when you open Task Planning, and pass it to EisenQ, which shows it on this page only. Nothing stores it. Every event that makes you busy shows its name, private ones included. A name can say who you meet or why. An invitation shows the name its sender gave it. Don't share this screen with Claude. You can turn this off at any time.`;
 
 const STATE_LABEL: Record<CalendarState, string> = {
   none: "Not connected",
@@ -139,10 +153,12 @@ const PRIMARY_STYLE = { padding: "9px 18px", color: "var(--btn-fg)", background:
 const QUIET = "text-[12.5px] font-semibold rounded-[9px] disabled:opacity-40";
 const QUIET_STYLE = { padding: "7px 12px", background: "var(--chip)", color: "var(--ink2)" } as const;
 
-export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
+export function SocleAvailabilityPanel({ returned, onConnectionChange, onNamesChange }: {
   /** Set when the page was opened by a sign-in sending the person back: Socle's own, or Google's. */
   returned: AvailabilityReturn | null;
   onConnectionChange: (connected: boolean) => void;
+  /** A calendar's event names were turned on or off: Task Planning drops what it holds and asks again when it opens. */
+  onNamesChange?: () => void;
 }) {
   const confirm = useConfirm();
   const [status, setStatus] = useState<Status | null>(null);
@@ -247,6 +263,35 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
       await load();
     } catch {
       toast.error("Couldn't disconnect the calendar.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setNames = async (slot: CalendarSlot, show: boolean) => {
+    // Turning names on: legal's words first, every time. Turning them off needs no question.
+    if (show) {
+      // Without the provider's name the words can't be shown, so names aren't turned on.
+      if (!status?.calendarProvider) return;
+      const sure = await confirm({ title: EVENT_NAMES_QUESTION, message: eventNamesWords(status.calendarProvider), confirmLabel: "Show event names" });
+      if (!sure) return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/socle/availability/calendars/${slot}/names`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ show }),
+      });
+      if (!res.ok) {
+        toast.error(await errorOf(res, "Couldn't change event names."));
+        return;
+      }
+      toast.success(show ? `Calendar ${slot}: event names on` : `Calendar ${slot}: event names off`);
+      onNamesChange?.();
+      await load();
+    } catch {
+      toast.error("Couldn't change event names.");
     } finally {
       setBusy(false);
     }
@@ -434,8 +479,19 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
                     <div className="text-[12px] mt-0.5" style={{ color: calendar.state === "disconnected" ? "var(--tag-fg)" : "var(--muted)" }}>
                       {STATE_LABEL[calendar.state]}
                       {calendar.state === "connected" && (calendar.lastReadAt ? ` · last read ${dayTime(calendar.lastReadAt)}` : " · not read yet")}
+                      {calendar.state === "connected" && typeof calendar.names === "boolean" && ` · event names ${calendar.names ? "on" : "off"}`}
                     </div>
                   </div>
+                  {calendar.state === "connected" && calendar.names === true && (
+                    <button type="button" disabled={busy} onClick={() => void setNames(calendar.slot, false)} className={QUIET} style={QUIET_STYLE}>
+                      Hide event names
+                    </button>
+                  )}
+                  {calendar.state === "connected" && calendar.names === false && status.namesAllowed && status.calendarProvider && (
+                    <button type="button" disabled={busy} onClick={() => void setNames(calendar.slot, true)} className={QUIET} style={QUIET_STYLE}>
+                      Show event names
+                    </button>
+                  )}
                   {calendar.state !== "connected" && connecting !== calendar.slot && (
                     <button type="button" disabled={busy} onClick={() => { setConnecting(calendar.slot); setAddress(""); setFormError(""); }} className={QUIET} style={QUIET_STYLE}>
                       Connect calendar
@@ -472,7 +528,7 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
                     </div>
                     {formError && <p role="alert" className="text-[12px] mt-1.5" style={{ color: "var(--tag-fg)" }}>{formError}</p>}
                     <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
-                      Socle&apos;s calendar provider may show its own notice first. Google&apos;s page then says the app can &quot;see and download&quot; your calendars: that&apos;s Google&apos;s wording for read access. Socle reads busy time only, never a title, a place or a guest.
+                      Socle&apos;s calendar provider may show its own notice first. Google&apos;s page then says the app can &quot;see and download&quot; your calendars: that&apos;s Google&apos;s wording for read access. Socle reads busy time, and event names on a calendar where you turned them on. Never a place or a guest.
                     </p>
                     <p className={`${NOTE} mt-1.5`} style={{ color: "var(--ink3)" }}>
                       If the page asks for anything more than your calendars and your sign-in identity (mail, contacts, files), press Cancel.
@@ -483,8 +539,22 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange }: {
             ))}
           </div>
           <p className={`${NOTE} mt-3`} style={{ color: "var(--muted)" }}>
-            Only each account&apos;s main calendar counts, from a day back to 14 days ahead. Private events count as busy, events marked free don&apos;t, and an invitation you haven&apos;t answered counts as busy. An answer can be an hour behind. So &quot;free&quot; can be wrong.
+            Only each account&apos;s main calendar counts, from a day back to 14 days ahead. Private events count as busy, and show their names where you turned names on. Events marked free don&apos;t count, and an invitation you haven&apos;t answered counts as busy. An answer can be an hour behind. So &quot;free&quot; can be wrong.
           </p>
+          <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
+            Event names show in Task Planning in place of &quot;Busy&quot;, one calendar at a time, and only once you turn them on here. Turn them on for your own personal Google account only: for a work or client account, leave them off unless that organisation allows outside apps to read event details.
+          </p>
+          {status.namesAllowed === false && (
+            <div className="mt-2">
+              <p className={NOTE} style={{ color: "var(--ink3)" }}>
+                To turn event names on, EisenQ needs one more permission from Socle. You&apos;ll sign in to Socle again on its own page, then come back here. Your calendars stay connected.
+              </p>
+              <button type="button" disabled={!status.signInReady || busy} onClick={() => void connectSocle()} className={`${QUIET} mt-2`} style={QUIET_STYLE}>
+                Allow event names
+              </button>
+              {connectError && <p role="alert" className="text-[12.5px] mt-2" style={{ color: "var(--tag-fg)" }}>{connectError}</p>}
+            </div>
+          )}
           <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
             To disconnect fully: disconnect the calendar here, then remove the access at Google too (Google Account → Security → Your connections to third-party apps &amp; services). It&apos;s listed under the name Google&apos;s sign-in page showed.
           </p>

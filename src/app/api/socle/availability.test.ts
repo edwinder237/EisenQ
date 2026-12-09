@@ -12,6 +12,7 @@ import {
   PERSON,
   REFRESH,
   REQUEST_ID,
+  SCOPES_WITH_NAMES,
   SIGN_IN,
   fakeSocle,
   json as answering,
@@ -46,6 +47,8 @@ const QUERY = "POST /v1/availability/queries/entity-free";
 const WHOAMI = "GET /v1/system/whoami";
 const SOURCES = [`DELETE ${PEOPLE}/sources/calendar-1`, `DELETE ${PEOPLE}/sources/calendar-2`] as const;
 const COOKIE = "socle_sign_in";
+const NAMES = `GET ${PEOPLE}/event-titles`;
+const NAMES_SETTING = `PUT ${PEOPLE}/sources/calendar-1/event-titles`;
 
 const slot = (value: string) => ({ params: Promise.resolve({ slot: value }) });
 
@@ -61,6 +64,11 @@ const routes = {
   disconnectCalendar: async (n = "1") =>
     (await import("~/app/api/socle/availability/calendars/[slot]/route")).DELETE(
       jsonRequest(`/api/socle/availability/calendars/${n}`, "DELETE"),
+      slot(n),
+    ),
+  names: async (n = "1", body: unknown = { show: true }) =>
+    (await import("~/app/api/socle/availability/calendars/[slot]/names/route")).PUT(
+      jsonRequest(`/api/socle/availability/calendars/${n}/names`, "PUT", body),
       slot(n),
     ),
   disconnectSocle: async () => (await import("~/app/api/socle/connection/route")).DELETE(),
@@ -82,6 +90,7 @@ const everyRoute = [
   routes.busy,
   routes.connect,
   routes.disconnectCalendar,
+  routes.names,
   routes.disconnectSocle,
   routes.remove,
   routes.addMe,
@@ -220,6 +229,29 @@ describe("Connect Socle", () => {
     for (const secret of [ACCESS, REFRESH, "made-up-code"]) expect(kept).not.toContain(secret);
     expect(socle.keys()).toEqual([WHOAMI]);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("revokes the token a second sign-in replaced; if that isn't confirmed, logs one fixed line and still connects", async () => {
+    await seedSocleTokens(OWNER);
+    const confirmed = fakeSocle({ [WHOAMI]: "whoami.200" });
+    const first = await leave();
+    const ok = await routes.callback(`code=made-up-code&state=${first.state}`, first.cookie.value);
+    expect(ok.headers.get("location")).toBe("https://www.eisenq.app/dashboard?settings=availability&socle_connect=connected");
+    expect(confirmed.revoked).toEqual([REFRESH]);
+    expect(warn).not.toHaveBeenCalled();
+
+    await seedSocleTokens(OWNER);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fakeSocle({ [WHOAMI]: "whoami.200" }, { revoke: () => new Response(null, { status: 500 }) });
+    const second = await leave();
+    const res = await routes.callback(`code=made-up-code&state=${second.state}`, second.cookie.value);
+    expect(res.headers.get("location")).toBe("https://www.eisenq.app/dashboard?settings=availability&socle_connect=connected");
+    expect(await connected()).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("[socle-availability] connect-socle", { status: 0, type: "replaced-token-not-revoked" });
+    const logged = everythingLogged(log, warn, error);
+    for (const secret of [REFRESH, NEW_REFRESH, ACCESS, NEW_ACCESS, "made-up-code", second.state, OWNER]) expect(logged).not.toContain(secret);
   });
 
   it("connects nothing on a return without the cookie, with another's cookie, or with another state", async () => {
@@ -388,13 +420,61 @@ describe("Remove my availability from Socle", () => {
 
 describe("connected to Socle", () => {
   it("shows the calendars, calling Socle from the server with the person's own token", async () => {
-    const socle = fakeSocle({ [`GET ${PEOPLE}/sources`]: "sources.200" });
+    const socle = fakeSocle({ [`GET ${PEOPLE}/sources`]: "sources.200", [`GET ${PEOPLE}/sources/calendar-1/event-titles`]: "event-titles.setting.on.200" });
     const body = await json<{ calendars: unknown }>(await routes.status());
     expect(body.calendars).toEqual([
-      { slot: 1, state: "connected", lastReadAt: "2026-06-02T13:05:00Z" },
-      { slot: 2, state: "disconnected", lastReadAt: "2026-05-30T08:00:00Z" },
+      { slot: 1, state: "connected", lastReadAt: "2026-06-02T13:05:00Z", names: true },
+      { slot: 2, state: "disconnected", lastReadAt: "2026-05-30T08:00:00Z", names: null },
     ]);
-    expect(socle.calls).toEqual([{ key: `GET ${PEOPLE}/sources`, authorization: `Bearer ${ACCESS}`, body: undefined }]);
+    expect(socle.calls).toEqual([
+      { key: `GET ${PEOPLE}/sources`, authorization: `Bearer ${ACCESS}`, body: undefined },
+      { key: `GET ${PEOPLE}/sources/calendar-1/event-titles`, authorization: `Bearer ${ACCESS}`, body: undefined },
+    ]);
+  });
+
+  it("turns a calendar's event names on or off, and refuses anything but the setting", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const socle = fakeSocle({ [NAMES_SETTING]: "event-titles.setting.on.200" });
+    const on = await routes.names("1", { show: true });
+    expect(on.status).toBe(200);
+    expect(on.headers.get("cache-control")).toBe("no-store");
+    expect(await json(on)).toEqual({ show: true });
+    expect(socle.calls).toEqual([{ key: NAMES_SETTING, authorization: `Bearer ${ACCESS}`, body: { show: true } }]);
+
+    for (const body of [{}, { show: "yes" }, { show: true, calendar: 2 }, null]) expect((await routes.names("1", body)).status).toBe(400);
+    expect((await routes.names("3")).status).toBe(404);
+    expect(socle.calls).toHaveLength(1);
+  });
+
+  it("says to allow event names first while the tokens don't carry their scope, and asks Socle nothing", async () => {
+    const socle = fakeSocle();
+    const res = await routes.names("1", { show: true });
+    expect(res.status).toBe(409);
+    expect(await json(res)).toMatchObject({ code: "names-not-allowed" });
+    expect(socle.calls).toEqual([]);
+  });
+
+  it("answers Task Planning the names behind the busy time, never cached, and logs none of them", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    const spies = [warn, ...(["log", "error", "info", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => undefined))];
+    fakeSocle({ [QUERY]: "entity-free.available.200", [NAMES]: "event-titles.200" });
+    const res = await routes.busy();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await json<{ names: { events: { title: string }[] } }>(res);
+    expect(body.names.events.map((event) => event.title)).toEqual(["Made-up clinic visit", "Quarterly planning", "Day off"]);
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    // And nothing of the answer was saved.
+    expect(JSON.stringify(await userSettingsCollection.findOne({ userId: OWNER }))).not.toMatch(/clinic|Quarterly|Day off/);
+  });
+
+  it("still answers the busy time when the names can't be read, and logs the status, the type and the request ID only", async () => {
+    await seedSocleTokens(OWNER, { scopes: SCOPES_WITH_NAMES });
+    fakeSocle({ [QUERY]: "entity-free.available.200", [NAMES]: "problem.503.calendars-not-set-up" });
+    const res = await routes.busy();
+    expect(res.status).toBe(200);
+    expect(await json(res)).toMatchObject({ known: true, busy: [{ reason: "busy" }], names: null, namesAsked: true });
+    expect(warn.mock.calls).toEqual([["[socle-availability] busy-names", { status: 503, type: "calendars-not-set-up", requestId: REQUEST_ID }]]);
   });
 
   it("hands Google's sign-in link to the page, and keeps and logs none of it", async () => {

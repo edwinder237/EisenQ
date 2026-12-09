@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ConfirmProvider } from "~/components/ConfirmDialog";
-import { SocleAvailabilityPanel, availabilityReturnFrom } from "~/components/SocleAvailabilityPanel";
+import { EVENT_NAMES_QUESTION, SocleAvailabilityPanel, availabilityReturnFrom, eventNamesWords } from "~/components/SocleAvailabilityPanel";
 import { appSources } from "~/test/source-scan";
 
 // Settings → Integrations → Availability, in the browser.
@@ -104,6 +104,38 @@ describe("the rules, in the code", () => {
     expect(panel).toContain(
       "Calendars you connected before stay in Socle until you disconnect them here or remove the access in your Google Account.",
     );
+  });
+
+  it("shows legal's words before a calendar's event names go on, word for word (T10 on edwinder237/socle#317)", () => {
+    // The provider's name as Socle's adapter setting has it today, read from
+    // that setting so this test doesn't write it either.
+    const adapter = /SOCLE_CALENDAR_ADAPTER:[^]*?\.default\("([a-z][a-z0-9_-]*)"\)/.exec(appSources().find((s) => s.file === "env.js")!.text)![1]!;
+    const provider = adapter.charAt(0).toUpperCase() + adapter.slice(1);
+    expect(`${EVENT_NAMES_QUESTION} ${eventNamesWords(provider)}`).toBe(
+      `Show event names from this calendar? Socle will read each event's name through ${provider}, its calendar provider, when you open Task Planning, and pass it to EisenQ, which shows it on this page only. Nothing stores it. Every event that makes you busy shows its name, private ones included. A name can say who you meet or why. An invitation shows the name its sender gave it. Don't share this screen with Claude. You can turn this off at any time.`,
+    );
+    expect(panel).toContain("Socle reads busy time, and event names on a calendar where you turned them on.");
+    expect(panel).toContain("Private events count as busy, and show their names where you turned names on.");
+    expect(panel).not.toContain("Socle reads busy time only");
+  });
+
+  it("turns event names on only after those words and the person's own press, and off without a question", () => {
+    const names = panel.slice(panel.indexOf("const setNames = async"), panel.indexOf("const disconnectSocle = async"));
+    const asked = names.indexOf("await confirm({ title: EVENT_NAMES_QUESTION, message: eventNamesWords(status.calendarProvider)");
+    expect(asked).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(names.indexOf("fetch(`/api/socle/availability/calendars/${slot}/names`"));
+    expect(names.slice(names.indexOf("if (show) {"), asked)).toContain("if (!status?.calendarProvider) return;");
+    expect(names.slice(asked)).toContain("if (!sure) return;");
+    // One caller turns names on and one turns them off: each a button's onClick, never the load or a return.
+    expect(panel.match(/setNames\(calendar\.slot, true\)/g)).toHaveLength(1);
+    expect(panel.match(/setNames\(calendar\.slot, false\)/g)).toHaveLength(1);
+    expect(panel.match(/setNames\(/g)).toHaveLength(2);
+    // "Show event names" is offered only with Socle's permission; without it, the person signs in to Socle once more.
+    expect(panel).toContain("calendar.names === false && status.namesAllowed && status.calendarProvider");
+    expect(panel).toContain("status.namesAllowed === false");
+    expect(panel).toContain("Your calendars stay connected.");
+    // The screen holds no name: it only ever reads the setting.
+    expect(panel).not.toMatch(/event-titles|\.title\b/);
   });
 
   it("adds the person to Availability on their own press only, and only shows the button when Socle doesn't have them", () => {

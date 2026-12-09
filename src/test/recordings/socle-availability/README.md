@@ -9,6 +9,9 @@ answer written down from Socle's own documents, and its `origin` says which:
   `docs/guides/domain/availability/README.md`, as read on 2026-12-08 at commit `8a21279`.
 - **Built from the contract's schema:** from https://socle-services.app/v1/openapi.json, as
   downloaded on 2026-12-08 (SHA-256 `e854fd78…a5529e`), with made-up values.
+- **Socle's guide as changed by edwinder237/socle#324:** event names (`event-titles.*`), from
+  that pull request's guide and contract as read on 2026-12-09 at commit `f6b3046`. It was
+  merged unchanged the same day. No live answer yet: to check once Socle's side is set up.
 - **Made up:** an answer Socle shouldn't give, to prove the client refuses it.
 
 Everything in them is made up: the person's ID is the guide's own example, the request ID too,

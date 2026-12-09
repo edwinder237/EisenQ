@@ -30,9 +30,12 @@ pages through the connect link.
 
 ## What EisenQ shows, to the signed-in owner only
 
-- His free stretches for the next 7 days, and suggested times for a task.
+- His free stretches for the next 7 days, and suggested times for a task. In Task Planning,
+  his busy time from now to 13 days ahead, as "Busy" with "Calendar 1" or "Calendar 2", and
+  the free time around it. Both stay inside the 14 days Socle reads.
 - Why a time isn't free: a reason word and a time range, such as "busy, 10:00 to 12:00".
-  Never what the event is: Socle doesn't have that either.
+  Never what the event is, except in Task Planning for a calendar whose event names he
+  turned on ("Event names", below).
 - Each calendar as "Calendar 1" or "Calendar 2", with its status and when Socle last read it.
 - "Can't tell", never "free", when Socle couldn't read a calendar.
 
@@ -87,10 +90,11 @@ made-up data only, never the owner's real calendar.
 
 - Before the Google sign-in: Nylas may show its own notice first, and Google's consent page
   says "see and download". That's Google's wording for calendar read access: Socle reads busy
-  time only. If the page asks for anything more than calendars and sign-in identity (mail,
+  time, and event names on a calendar where you turned them on. If the page asks for anything more than calendars and sign-in identity (mail,
   contacts, files), press Cancel.
 - Only each account's primary calendar counts, a day back to 14 days ahead. Private events
-  count as busy, events marked free don't, and an invitation not yet answered counts as busy.
+  count as busy, and show their names where you turned names on. Events marked free don't
+  count, and an invitation not yet answered counts as busy.
   An answer can be an hour behind. So "free" can be wrong.
 - To disconnect fully: remove the calendar here, then remove the access in the Google Account.
 
@@ -101,6 +105,8 @@ made-up data only, never the owner's real calendar.
 2. **Socle unreachable at account deletion:** acceptable while the owner is the only person,
    as "Deleting" says.
 3. **In-app wording:** as above.
+4. **Task Planning's 13 days** (edwinder237/socle#317, 2026-12-09): acceptable. It asks
+   nothing Socle doesn't already hold, and EisenQ keeps none of it.
 
 *Not part of this: EisenQ's older "Calendar feeds" (iCal addresses the person pastes) is a
 separate feature and doesn't change.*
@@ -160,5 +166,76 @@ first two lines describe the beta before the sign-in.*
 | Whether the revoke was confirmed | After "Disconnect Socle", the screen says the token was revoked, or that Socle's sign-in didn't confirm it | So the owner can report it once, as E10 asks |
 | A log line when the calendars weren't disconnected | `disconnect-socle-calendars-left`, with the status, the problem's type and the request ID only | Legal suggested it |
 | "Add me to Availability" | One press, shown only when Socle is connected and has no such person. It reads the person and, on a 404, registers it with the label `person` and the time zone. It never writes over a person Socle has, and nothing but that press runs it: not opening the screen, not "Ask Socle" | Legal's option A for the made-up first try (E3), built as described there. With the owner's real ID, pressing it is the first real connect |
-| Busy time in Task Planning (Marc, 2026-12-08) | With Socle connected, Task Planning shows Socle's busy time as "Busy" blocks with "Calendar 1" or "Calendar 2", and counts free time around them. It's one more question of the same kind, from now to **13 days** ahead (the note says 7), asked when the owner opens Task Planning or presses "Ask again", at most once an hour otherwise. The answer stays in the open page's memory: not stored, not logged, not sent to the assistant, the AI connectors, a notification or an export. "Can't tell" is drawn as "Can't tell", never as free | Legal wrote that free time on tasks stays within the note. The longer window is new: 13 days is inside what Socle reads of a calendar (14 days), so it shows nothing Socle doesn't already hold |
+| Busy time in Task Planning (Marc, 2026-12-08) | With Socle connected, Task Planning shows Socle's busy time as "Busy" blocks with "Calendar 1" or "Calendar 2", and counts free time around them. It's one more question of the same kind, from now to **13 days** ahead (the note says 7), asked when the owner opens Task Planning or presses "Ask again", at most once an hour otherwise. The answer stays in the open page's memory: not stored, not logged, not sent to the assistant, the AI connectors, a notification or an export. "Can't tell" is drawn as "Can't tell", never as free | In the note since edwinder237/socle#317 (legal, 2026-12-09). |
 | Account deletion | Unchanged: it erases the tokens and doesn't call the sign-out | Legal would like it to. It changes the account-deletion flow, so Marc decides |
+
+## Event names (edwinder237/socle#317)
+
+*Added by EisenQ on 2026-12-09. **Not reviewed yet:** legal reviews this section before any
+calendar's names go on (T9). Built against Socle's pull request edwinder237/socle#324 with
+made-up data only, and not tried against Socle.*
+
+**What it does.** In Task Planning, the owner sees the name of each event that makes him
+busy, in place of "Busy", for a calendar whose names he turned on. Marc decided it on
+edwinder237/socle#317 on 2026-12-09: "Yes, private names too". Legal's conditions are T1 to
+T12 there, with T3, T4, T8, T10 and T12 as its follow-up replaced them.
+
+**Who.** The owner's account only, as for the rest (E1). His own calendars only (T1). The
+screen says: turn names on for your own personal Google account only, and leave them off for
+a work or client account unless that organisation allows outside apps to read event details.
+
+**What EisenQ shows.** Each event's name, its start, its end and whether it's all day. Every
+event that makes him busy, private ones included (T4, his choice). Nothing else: no
+description, place, guest or link, which Socle doesn't read either. A name is plain text,
+never HTML or a link. Where names can't be read, the time shows as "Busy" and a line says so.
+
+**What EisenQ stores of it: nothing.** A name lives in the open page's memory and goes when
+the page closes, when names are turned off, or after an hour. It isn't written to the
+database, the browser's storage, a cache, a log, analytics or an error report, and it isn't
+sent to the assistant, Gemini, the AI connectors (MCP), a notification, the digest or an
+export. EisenQ's route that carries names answers `Cache-Control: no-store`. Whether a
+calendar's names are on is Socle's setting: EisenQ doesn't keep that either.
+
+**What EisenQ sends.**
+
+| To | What | Why |
+| --- | --- | --- |
+| Socle's sign-in | One more scope, `availability:event-titles`, asked for with the others | Without it Socle answers no name and can't turn names on |
+| Socle | "Show" or "hide", for Calendar 1 or Calendar 2 | The setting, kept by Socle, off by default |
+| Socle | The same time window as the busy-time question (from now to 13 days ahead) | To read the names behind that busy time |
+
+Every call goes from EisenQ's server with the owner's own token. Socle reads the names
+through Nylas for that one call and keeps none (T2). So event names pass through Nylas's
+free plan too, which Marc accepted (T11).
+
+**When.** At Task Planning's pace: when the owner opens it, when he presses "Ask again", and
+at most once an hour otherwise. No timer.
+
+**What the owner is told,** before every turn-on, word for word (T10):
+
+> Show event names from this calendar? Socle will read each event's name through Nylas, its
+> calendar provider, when you open Task Planning, and pass it to EisenQ, which shows it on
+> this page only. Nothing stores it. Every event that makes you busy shows its name, private
+> ones included. A name can say who you meet or why. An invitation shows the name its sender
+> gave it. Don't share this screen with Claude. You can turn this off at any time.
+
+Turning names off needs no question and takes effect at once: the page drops what it holds.
+
+**Logs:** the status, the problem's type and Socle's request ID. Never a name.
+
+**AI and tests:** no name reaches a Claude session, a chat, an issue, a test or a recording.
+Tests and recordings use made-up names. A first live check reports statuses and counts only.
+
+**Deleting.** "Disconnect" on a calendar, "Remove my availability" and "Disconnect Socle"
+work as before. Socle deletes a calendar's names setting with the calendar.
+
+**For legal's check: where this differs from, or adds to, what #317 describes**
+
+| What | As built | Why |
+| --- | --- | --- |
+| Getting the new scope | A button, "Allow event names", starts Socle's sign-in again while Socle stays connected. The new tokens replace the old ones in EisenQ, encrypted as before. **Then EisenQ revokes the refresh token they replaced** at Socle's sign-in, the way "Disconnect Socle" revokes one. If Socle's sign-in doesn't confirm that revoke, the new tokens stay, and EisenQ logs one fixed line saying so: no token, no ID | "Disconnect Socle" first would disconnect both calendars. Asked by Socle before go-live, so no refresh token EisenQ dropped stays usable. Not tried against Socle's sign-in yet: a first live check, as a status only |
+| Reading the setting | Opening the Availability screen asks Socle whether each connected calendar's names are on (one call per calendar). The setting only, never a name | To show "event names on" or "off" |
+| One more call when Task Planning opens | After the busy-time question, EisenQ asks for names whenever the tokens carry the scope, also when no calendar has names on. Socle then answers none | EisenQ doesn't keep which calendars have names on |
+| An event also in a calendar feed | Shown once, as the feed's, when the name and the time are the same | No duplicates. Calendar feeds (iCal) are a separate feature, outside this note |
+| The provider's name in T10's words | Read from the calendar adapter's one setting and capitalised, not written in the screen's code. Today that gives legal's words exactly | Marc's rule: the adapter's name is in one setting, since Socle may change provider. If it does, the words change with it, and legal sees them first |
+| The personal-account reminder | A sentence on the screen, next to the setting, outside T10's words | T1 |
