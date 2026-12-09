@@ -231,6 +231,29 @@ describe("Connect Socle", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("revokes the token a second sign-in replaced; if that isn't confirmed, logs one fixed line and still connects", async () => {
+    await seedSocleTokens(OWNER);
+    const confirmed = fakeSocle({ [WHOAMI]: "whoami.200" });
+    const first = await leave();
+    const ok = await routes.callback(`code=made-up-code&state=${first.state}`, first.cookie.value);
+    expect(ok.headers.get("location")).toBe("https://www.eisenq.app/dashboard?settings=availability&socle_connect=connected");
+    expect(confirmed.revoked).toEqual([REFRESH]);
+    expect(warn).not.toHaveBeenCalled();
+
+    await seedSocleTokens(OWNER);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fakeSocle({ [WHOAMI]: "whoami.200" }, { revoke: () => new Response(null, { status: 500 }) });
+    const second = await leave();
+    const res = await routes.callback(`code=made-up-code&state=${second.state}`, second.cookie.value);
+    expect(res.headers.get("location")).toBe("https://www.eisenq.app/dashboard?settings=availability&socle_connect=connected");
+    expect(await connected()).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("[socle-availability] connect-socle", { status: 0, type: "replaced-token-not-revoked" });
+    const logged = everythingLogged(log, warn, error);
+    for (const secret of [REFRESH, NEW_REFRESH, ACCESS, NEW_ACCESS, "made-up-code", second.state, OWNER]) expect(logged).not.toContain(secret);
+  });
+
   it("connects nothing on a return without the cookie, with another's cookie, or with another state", async () => {
     const socle = fakeSocle();
     const { cookie, state } = await leave();

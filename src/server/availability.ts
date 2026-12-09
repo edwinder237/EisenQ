@@ -563,12 +563,17 @@ export async function startConnectSocle(
  * Availability needs, the connection is ended again, since every call would be
  * refused. `callback` is the return's query, which holds the code: it's never
  * logged.
+ *
+ * A sign-in while Socle is already connected ("Allow event names") replaces
+ * the tokens: the refresh token it replaced is then revoked at Socle's
+ * sign-in. If that revoke isn't confirmed, the new tokens stay and `log` says
+ * so, in fixed words.
  */
 export async function finishConnectSocle(
   userId: string,
   callback: URL | URLSearchParams,
   sealed: string | undefined,
-): Promise<{ kind: "ok" } | Trouble> {
+): Promise<{ kind: "ok"; log?: Trouble["log"] } | Trouble> {
   const finished = await socleConnection.finish(userId, callback, sealed);
   if (!finished) return trouble("sign-in-not-ready");
   if (finished.kind === "unreachable") return trouble("socle-unreachable");
@@ -579,15 +584,20 @@ export async function finishConnectSocle(
     return trouble("sign-in-failed", log);
   }
 
+  // A sign-in while connected replaced the tokens, and Socle's sign-in didn't
+  // confirm the old refresh token's revoke: fixed words, to log.
+  const done: { kind: "ok"; log?: Trouble["log"] } =
+    finished.replacedRevoked === false ? { kind: "ok", log: { status: 0, type: "replaced-token-not-revoked" } } : { kind: "ok" };
+
   const opened = open(userId);
   if (isTrouble(opened)) return opened;
   const caller = await opened.client.whoami();
   // Couldn't ask: the connection stays, and the screen says what's wrong when it opens.
-  if (caller.kind !== "ok") return { kind: "ok" };
+  if (caller.kind !== "ok") return done;
   const listed =
     caller.value.client === SOCLE_CLIENT_NAME &&
     AVAILABILITY_SCOPES.every((scope) => caller.value.scopes.includes(scope));
-  if (listed) return { kind: "ok" };
+  if (listed) return done;
   await opened.session.signOut();
   return trouble("not-listed");
 }

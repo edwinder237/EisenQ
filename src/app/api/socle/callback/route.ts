@@ -30,6 +30,8 @@ export async function GET(req: NextRequest) {
   try {
     const result = await finishConnectSocle(caller.userId, req.nextUrl.searchParams, req.cookies.get(SIGN_IN_COOKIE)?.value);
     if (result.kind === "ok") {
+      // Only that the replaced token's revoke wasn't confirmed: fixed words, no token.
+      if (result.log) console.warn("[socle-availability] connect-socle", result.log);
       back.searchParams.set("socle_connect", "connected");
     } else {
       // The status, a fixed word for the step, nothing else.

@@ -259,6 +259,11 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 4. **A first live check**, by Marc: the names in Task Planning against his calendar.
    Results as statuses and counts only: never a name in a chat, an issue or a Claude session.
 
+"Allow event names" is a sign-in while Socle is connected. Once the new tokens are saved,
+EisenQ revokes the refresh token they replaced at Socle's sign-in. If that revoke isn't
+confirmed, the new tokens stay and one fixed line is logged
+(`replaced-token-not-revoked`): no token and no ID. Not tried against Socle's sign-in yet.
+
 Legal's conditions for EisenQ are T9 and T10 on edwinder237/socle#317, with T1 (Marc alone,
 his own accounts). Marc paused legal's turn-on checks while EisenQ is in testing (recorded
 on that issue); they come back before EisenQ goes live.

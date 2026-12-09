@@ -191,6 +191,57 @@ describe("Connect Socle", () => {
     expect(await saved()).toBeNull();
   });
 
+  it("revokes the refresh token a sign-in while connected replaced, once the new tokens are saved", async () => {
+    await seedSocleTokens(OWNER);
+    let savedAtRevoke: Doc | null = null;
+    const socle = fakeSocle(
+      {},
+      {
+        revoke: async () => {
+          savedAtRevoke = await savedTokens();
+          return new Response(null, { status: 200 });
+        },
+      },
+    );
+    const { finished } = await connect();
+    expect(finished).toMatchObject({ kind: "signed-in", replacedRevoked: true });
+    expect(socle.revoked).toEqual([REFRESH]);
+    expect(savedAtRevoke).toMatchObject({ accessToken: NEW_ACCESS, refreshToken: NEW_REFRESH });
+    // The revoke ran over tokens held in memory: the new ones are still saved.
+    expect(await savedTokens()).toMatchObject({ accessToken: NEW_ACCESS, refreshToken: NEW_REFRESH });
+  });
+
+  it("keeps the new tokens when the replaced token's revoke isn't confirmed, and says so", async () => {
+    await seedSocleTokens(OWNER);
+    const refused = fakeSocle({}, { revoke: () => new Response(null, { status: 500 }) });
+    expect((await connect()).finished).toMatchObject({ kind: "signed-in", replacedRevoked: false });
+    expect(refused.revoked).toEqual([REFRESH]);
+    expect(await savedTokens()).toMatchObject({ accessToken: NEW_ACCESS, refreshToken: NEW_REFRESH });
+
+    await seedSocleTokens(OWNER);
+    fakeSocle({}, { revoke: () => Promise.reject(new TypeError("fetch failed")) });
+    expect((await connect()).finished).toMatchObject({ kind: "signed-in", replacedRevoked: false });
+    expect(await savedTokens()).toMatchObject({ accessToken: NEW_ACCESS, refreshToken: NEW_REFRESH });
+  });
+
+  it("revokes nothing on a first sign-in, on one that failed, or when the refresh token is the same one", async () => {
+    const first = fakeSocle();
+    const { finished } = await connect();
+    expect(finished).toMatchObject({ kind: "signed-in" });
+    expect(finished).not.toHaveProperty("replacedRevoked");
+    expect(first.revoked).toEqual([]);
+
+    await seedSocleTokens(OWNER);
+    const failed = fakeSocle({}, { token: () => json({ error: "invalid_grant" }, 400) });
+    expect((await connect()).finished).toMatchObject({ kind: "auth-failed" });
+    expect(failed.revoked).toEqual([]);
+    expect(await savedTokens()).toMatchObject({ refreshToken: REFRESH });
+
+    const same = fakeSocle({}, { token: () => newTokens(NEW_ACCESS, REFRESH) });
+    expect((await connect()).finished).not.toHaveProperty("replacedRevoked");
+    expect(same.revoked).toEqual([]);
+  });
+
   it("can't be finished for a deleted account", async () => {
     fakeSocle();
     await seedSettings(OWNER);

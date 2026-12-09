@@ -259,6 +259,28 @@ function openPending(userId: string, sealed: string | undefined): PendingSignIn 
   }
 }
 
+/**
+ * Revokes a refresh token EisenQ no longer keeps, as the shared client's
+ * sign-out does: over tokens held in memory only, so the saved ones aren't
+ * touched. Whether Socle's sign-in confirmed it.
+ */
+async function revokeReplaced(client: SocleClient, tokens: SocleTokens): Promise<boolean> {
+  let held: SocleTokens | null = tokens;
+  try {
+    const { revoked } = await client
+      .forPerson({
+        load: async () => held,
+        save: async (next) => {
+          held = next;
+        },
+      })
+      .signOut();
+    return revoked;
+  } catch {
+    return false;
+  }
+}
+
 export type SocleSignInStart =
   | Exclude<SocleStartSignIn, { kind: "ready" }>
   | { kind: "ready"; url: string; sealed: string };
@@ -302,12 +324,25 @@ export const socleConnection = {
    * swaps the code for tokens and saves them. `callback` is the return's
    * address or its query, which holds a one-time code: never logged.
    */
-  async finish(userId: string, callback: URL | URLSearchParams, sealed: string | undefined): Promise<SocleFinishSignIn | null> {
+  async finish(
+    userId: string,
+    callback: URL | URLSearchParams,
+    sealed: string | undefined,
+  ): Promise<(SocleFinishSignIn & { replacedRevoked?: boolean }) | null> {
     const client = signIn();
     if (!client) return null;
     const pending = openPending(userId, sealed);
     if (!pending) return { kind: "auth-failed", step: "callback", reason: "invalid-callback" };
-    return client.finishSignIn(callback, pending, tokenStore(userId, true));
+    const before = await loadTokens(userId);
+    const finished = await client.finishSignIn(callback, pending, tokenStore(userId, true));
+    if (finished.kind !== "signed-in") return finished;
+    // A sign-in while connected ("Allow event names") replaces the tokens.
+    // The refresh token it replaced would stay usable at Socle's sign-in, so
+    // it's revoked there, once the new tokens are saved. If the revoke fails,
+    // the new tokens stay, and the caller logs the outcome only.
+    const replaced = before?.refreshToken;
+    if (!replaced || (await loadTokens(userId))?.refreshToken === replaced) return finished;
+    return { ...finished, replacedRevoked: await revokeReplaced(client, before) };
   },
 
   /** Deletes the tokens from EisenQ, when Socle's sign-in can't be told (it isn't set up). */

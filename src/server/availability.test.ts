@@ -232,6 +232,26 @@ describe("Connect Socle", () => {
     expect(await stored()).not.toContain(REFRESH);
   });
 
+  it("revokes the refresh token that a sign-in while connected replaced (Allow event names)", async () => {
+    await seedSocleTokens(OWNER);
+    const socle = fakeSocle({ [WHOAMI]: "whoami.200" });
+    const { started, back } = await leave();
+    expect(await finishConnectSocle(OWNER, back("code=made-up-code"), started.sealed)).toEqual({ kind: "ok" });
+    expect(socle.revoked).toEqual([REFRESH]);
+    expect(socle.calls).toEqual([{ key: WHOAMI, authorization: `Bearer ${NEW_ACCESS}`, body: undefined }]);
+    expect(await connected()).toBe(true);
+  });
+
+  it("stays connected with the new tokens when that revoke isn't confirmed, with only fixed words to log", async () => {
+    await seedSocleTokens(OWNER);
+    const socle = fakeSocle({ [WHOAMI]: "whoami.200" }, { revoke: () => new Response(null, { status: 500 }) });
+    const { started, back } = await leave();
+    const done = await finishConnectSocle(OWNER, back("code=made-up-code"), started.sealed);
+    expect(done).toEqual({ kind: "ok", log: { status: 0, type: "replaced-token-not-revoked" } });
+    expect(socle.calls).toEqual([{ key: WHOAMI, authorization: `Bearer ${NEW_ACCESS}`, body: undefined }]);
+    expect(await connected()).toBe(true);
+  });
+
   it("ends the connection again when Socle doesn't list EisenQ's client: every call would be refused", async () => {
     const socle = fakeSocle({ [WHOAMI]: "whoami.unlisted.200" }, { token: () => newTokens(ACCESS, REFRESH) });
     const { started, back } = await leave();

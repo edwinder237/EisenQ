@@ -79,11 +79,12 @@ export interface FakeSocle {
  * Replaces fetch for a test. `answers`: what Socle answers each "METHOD
  * /path", as a recording's name or a function; any other call to Socle fails
  * the test. `token`: what the sign-in server's token endpoint answers (by
- * default, new tokens).
+ * default, new tokens). `revoke`: what its revocation endpoint answers (by
+ * default, 200).
  */
 export function fakeSocle(
   answers: Record<string, Answer> = {},
-  options: { token?: (form: URLSearchParams) => Response | Promise<Response>; revoke?: () => Response } = {},
+  options: { token?: (form: URLSearchParams) => Response | Promise<Response>; revoke?: () => Response | Promise<Response> } = {},
 ): FakeSocle {
   const fake: FakeSocle = { calls: [], keys: () => fake.calls.map((call) => call.key), tokenCalls: [], revoked: [] };
   vi.mocked(fetch).mockImplementation(async (input, init) => {
