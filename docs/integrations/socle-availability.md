@@ -249,10 +249,9 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 ## Event names: what's left before they show
 
 1. **Socle** merged edwinder237/socle#324 on 2026-12-09, at the commit EisenQ was built
-   against. Still to do there: its database change, and the scope
-   `availability:event-titles` on EisenQ's client in its Clerk. **EisenQ's change goes live
-   after that, not before:** a sign-in that asks for a scope Socle's sign-in doesn't know
-   can fail.
+   against. Its database change is in Production, and the scope
+   `availability:event-titles` is on EisenQ's client in its Clerk (edwinder237/socle#328),
+   both since 2026-12-09. EisenQ's change went live after that (edwinder237/EisenQ#86).
 2. **Legal** reviews the new section of the privacy note ("Event names").
 3. **Marc** presses "Allow event names" (one more sign-in to Socle), then "Show event
    names" on one calendar, a personal account first.
