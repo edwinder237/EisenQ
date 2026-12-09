@@ -11,6 +11,8 @@ export interface SocleBusy {
   trouble: string | null;
   loading: boolean;
   askAgain: () => void;
+  /** Drops what the page holds, at once, so Task Planning asks again when it next opens: a calendar's event names were turned on or off. */
+  forget: () => void;
 }
 
 const COULD_NOT_ASK = "Couldn't ask Socle. Try again in a minute.";
@@ -61,5 +63,13 @@ export function useSocleBusy(open: boolean, connected: boolean): SocleBusy {
     if (connected) void ask();
   }, [connected, ask]);
 
-  return { answer, trouble, loading, askAgain };
+  const forget = useCallback(() => {
+    turn.current++;
+    askedAt.current = 0;
+    setAnswer(null);
+    setTrouble(null);
+    setLoading(false);
+  }, []);
+
+  return { answer, trouble, loading, askAgain, forget };
 }

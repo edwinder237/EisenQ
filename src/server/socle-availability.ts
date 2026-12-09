@@ -32,6 +32,9 @@ import type {
 // - Nothing here runs on a timer.
 // - Calendar data stays in Socle. An answer is handed to the caller and kept
 //   nowhere.
+// - An event's name comes from one call, eventNames(), for Task Planning
+//   only, from a calendar whose names the person turned on. It's passed to
+//   the caller and kept nowhere: never logged, stored or sent on.
 // - The calendar source's adapter name comes from one setting,
 //   SOCLE_CALENDAR_ADAPTER (src/env.js), and is written nowhere else.
 
@@ -41,6 +44,13 @@ export const AVAILABILITY_SCOPES = [
   "availability:write",
   "availability:calendars",
 ] as const;
+
+/**
+ * Asked for at the sign-in too, and EisenQ's alone in Socle: turning a
+ * calendar's event names on, and reading them (edwinder237/socle#317). A
+ * token without it still does everything else.
+ */
+export const EVENT_NAMES_SCOPE = "availability:event-titles";
 
 /** The person's two calendar sources. Neutral IDs: never a name or an address. */
 export const CALENDAR_SOURCE_IDS = ["calendar-1", "calendar-2"] as const;
@@ -154,6 +164,23 @@ const EntityFreeAnswer = z.object({
   result: Candidate,
 });
 
+const EventNamesSetting = z.object({ show: z.boolean() });
+const EventNames = z.object({
+  start: z.string(),
+  end: z.string(),
+  events: z.array(
+    z.object({
+      // Plain text, 200 characters at most: Socle cleans it, and EisenQ shows it as text only.
+      title: z.string().min(1).max(200),
+      // A timed event: UTC instants. An all-day one: dates, the end the day after the last.
+      start: z.string(),
+      end: z.string(),
+      allDay: z.boolean(),
+    }),
+  ),
+  calendarsNotRead: z.number().int().min(0),
+});
+
 const Whoami = z.object({
   caller: z.object({
     kind: z.string(),
@@ -175,6 +202,8 @@ export type AvailabilityConnectLink = z.infer<typeof ConnectLink>;
 /** One person's answer: a status, every reason, the free stretches and the conflicts behind them. */
 export type AvailabilityCandidate = z.infer<typeof Candidate>;
 export type WhenFreeAnswer = z.infer<typeof EntityFreeAnswer>;
+/** The names of the events that make the person busy: a name, a start, an end and whether it's all day. Never kept. */
+export type AvailabilityEventNames = z.infer<typeof EventNames>;
 
 /** Who Socle says is calling. The person's ID is left out: EisenQ has no use for it. */
 export interface AvailabilityCaller {
@@ -403,6 +432,44 @@ export function createAvailabilityClient(
           }
         },
       );
+    },
+
+    /** Whether a calendar's event names are on. Off until the person turns them on. Needs availability:read. */
+    async getEventNamesSetting(personId: string, sourceId: string): Promise<AvailabilityResult<boolean>> {
+      const path = source(personId, sourceId);
+      if (typeof path !== "string") return path;
+      return send("GET", `${path}/event-titles`, undefined, 200, (json) => reads(EventNamesSetting)(json)?.show ?? null);
+    },
+
+    /**
+     * Turns a calendar's event names on or off, and answers the setting as
+     * Socle stored it. On needs availability:event-titles as well as
+     * availability:calendars (403 without it), and comes only after the
+     * person has read the words of Socle's guide. Off needs
+     * availability:calendars alone.
+     */
+    async putEventNamesSetting(personId: string, sourceId: string, show: boolean): Promise<AvailabilityResult<boolean>> {
+      const path = source(personId, sourceId);
+      if (typeof path !== "string") return path;
+      return send("PUT", `${path}/event-titles`, { show }, 200, (json) => reads(EventNamesSetting)(json)?.show ?? null);
+    },
+
+    /**
+     * The names of the events that make the person busy, from their calendars
+     * with names on, private events included. Socle reads them through its
+     * calendar provider for this call alone and keeps none; EisenQ hands them
+     * to the open page and keeps none either. `calendarsNotRead` counts the
+     * calendars whose names couldn't be read: their busy time shows as
+     * "Busy". Changes nothing. Needs availability:event-titles.
+     */
+    async eventNames(
+      personId: string,
+      window: { start: string; end: string },
+    ): Promise<AvailabilityResult<AvailabilityEventNames>> {
+      const path = person(personId);
+      if (!path) return notSent("person-id");
+      const query = new URLSearchParams({ start: window.start, end: window.end });
+      return send("GET", `${path}/event-titles?${query.toString()}`, undefined, 200, reads(EventNames));
     },
 
     /**

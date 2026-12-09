@@ -695,7 +695,7 @@ export default function HomePage() {
   const socleBusy = useSocleBusy(isCalendarDrawerOpen, socleOffer.connected);
   const socleBusyAnswer = socleBusy.answer;
   const plannerEvents = useMemo<PlanningEvent[]>(
-    () => (socleBusyAnswer ? [...planningEvents, ...busyEvents(socleBusyAnswer.busy, planningEvents)] : planningEvents),
+    () => (socleBusyAnswer ? [...planningEvents, ...busyEvents(socleBusyAnswer.busy, planningEvents, socleBusyAnswer.names?.events ?? [])] : planningEvents),
     [planningEvents, socleBusyAnswer],
   );
   const plannerCantTell = useCallback((at: Date) => cantTellAt(socleBusyAnswer, at), [socleBusyAnswer]);
@@ -7947,7 +7947,7 @@ export default function HomePage() {
                 <AiConnectorsPanel draft={draftMcp} onChange={setDraftMcp} savedEnabled={mcpConfig.enabled} />
               )}
               {settingsSection === "integrations" && integrationView === "socle" && socleOffer.offered && (
-                <SocleAvailabilityPanel returned={socleReturn} onConnectionChange={setSocleConnected} />
+                <SocleAvailabilityPanel returned={socleReturn} onConnectionChange={setSocleConnected} onNamesChange={socleBusy.forget} />
               )}
               </div>
             </div>

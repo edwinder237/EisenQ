@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AVAILABILITY_SCOPES,
   CALENDAR_SOURCE_IDS,
+  EVENT_NAMES_SCOPE,
   PERSON_TYPE,
   calendarAdapterFrom,
   createAvailabilityClient,
@@ -236,6 +237,93 @@ describe("calendar sources", () => {
 
   it("have neutral IDs", () => {
     expect(CALENDAR_SOURCE_IDS).toEqual(["calendar-1", "calendar-2"]);
+  });
+});
+
+describe("event names", () => {
+  const SETTING = `https://socle.test/v1/availability/people/${PERSON}/sources/calendar-1/event-titles`;
+
+  it("are off or on for one calendar, read with one call", async () => {
+    const { client, sent } = clientWith("event-titles.setting.off.200");
+    expect(await client.getEventNamesSetting(PERSON, "calendar-1")).toEqual({ kind: "ok", value: false });
+    expect([sent().method, sent().url, sent().body]).toEqual(["GET", SETTING, undefined]);
+  });
+
+  it("are turned on or off with the setting alone in the body", async () => {
+    const on = clientWith("event-titles.setting.on.200");
+    expect(await on.client.putEventNamesSetting(PERSON, "calendar-1", true)).toEqual({ kind: "ok", value: true });
+    expect([on.sent().method, on.sent().url, on.sent().body]).toEqual(["PUT", SETTING, { show: true }]);
+    const off = clientWith("event-titles.setting.off.200");
+    expect(await off.client.putEventNamesSetting(PERSON, "calendar-1", false)).toEqual({ kind: "ok", value: false });
+    expect(off.sent().body).toEqual({ show: false });
+  });
+
+  it("can't be turned on without their own scope, and only a calendar has them", async () => {
+    const refused = clientWith("problem.403.insufficient-scope");
+    expect(await refused.client.putEventNamesSetting(PERSON, "calendar-1", true)).toMatchObject({ kind: "problem", status: 403 });
+    const other = clientWith("problem.409.not-a-calendar-source");
+    expect(await other.client.putEventNamesSetting(PERSON, "calendar-1", true)).toMatchObject({
+      kind: "problem",
+      status: 409,
+      type: "not-a-calendar-source",
+    });
+  });
+
+  it("are read for a window, with the window alone in the address", async () => {
+    const { client, sent } = clientWith("event-titles.200");
+    const result = await client.eventNames(PERSON, { start: "2026-06-02T09:00:00-04:00", end: "2026-06-15T09:00:00-04:00" });
+    const url = new URL(sent().url);
+    expect(sent().method).toBe("GET");
+    expect(url.origin + url.pathname).toBe(`https://socle.test/v1/availability/people/${PERSON}/event-titles`);
+    expect([...url.searchParams]).toEqual([
+      ["start", "2026-06-02T09:00:00-04:00"],
+      ["end", "2026-06-15T09:00:00-04:00"],
+    ]);
+    expect(result).toEqual({
+      kind: "ok",
+      value: {
+        start: "2026-06-02T13:00:00.000Z",
+        end: "2026-06-15T13:00:00.000Z",
+        events: [
+          { title: "Made-up clinic visit", start: "2026-06-02T14:00:00.000Z", end: "2026-06-02T15:00:00.000Z", allDay: false },
+          { title: "Quarterly planning", start: "2026-06-02T15:00:00.000Z", end: "2026-06-02T16:00:00.000Z", allDay: false },
+          { title: "Day off", start: "2026-06-08", end: "2026-06-09", allDay: true },
+        ],
+        calendarsNotRead: 0,
+      },
+    });
+  });
+
+  it("pass on a name, a start, an end and all-day, and nothing else Socle might send", async () => {
+    const { client } = clientWith("event-titles.more-than-a-name.200");
+    const result = await client.eventNames(PERSON, { start: "2026-06-02T13:00:00Z", end: "2026-06-15T13:00:00Z" });
+    if (result.kind !== "ok") throw new Error("expected the names");
+    expect(Object.keys(result.value).sort()).toEqual(["calendarsNotRead", "end", "events", "start"]);
+    expect(result.value.events.map((event) => Object.keys(event).sort())).toEqual([["allDay", "end", "start", "title"]]);
+    expect(JSON.stringify(result.value)).not.toMatch(/made-up notes|made-up room|someone@example|made-up-event-id|made-up calendar name/);
+  });
+
+  it("refuse an answer whose name is longer than the contract allows", async () => {
+    const { client } = clientWith("event-titles.name-too-long.200");
+    expect(await client.eventNames(PERSON, { start: "2026-06-02T13:00:00Z", end: "2026-06-15T13:00:00Z" })).toMatchObject({
+      kind: "problem",
+      type: "unexpected-answer",
+    });
+  });
+
+  it("say how many calendars couldn't be read, and need their own scope", async () => {
+    const notRead = clientWith("event-titles.not-read.200");
+    expect(await notRead.client.eventNames(PERSON, { start: "2026-06-02T13:00:00Z", end: "2026-06-15T13:00:00Z" })).toMatchObject({
+      kind: "ok",
+      value: { events: [], calendarsNotRead: 1 },
+    });
+    const refused = clientWith("problem.403.insufficient-scope");
+    expect(await refused.client.eventNames(PERSON, { start: "2026-06-02T13:00:00Z", end: "2026-06-15T13:00:00Z" })).toMatchObject({
+      kind: "problem",
+      status: 403,
+    });
+    expect(EVENT_NAMES_SCOPE).toBe("availability:event-titles");
+    expect(AVAILABILITY_SCOPES).not.toContain(EVENT_NAMES_SCOPE);
   });
 });
 

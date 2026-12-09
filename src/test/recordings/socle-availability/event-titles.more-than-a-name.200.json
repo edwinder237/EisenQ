@@ -1,0 +1,27 @@
+{
+  "origin": "Made up: an answer Socle shouldn't give, an event that carries more than a name, a start, an end and all-day, to prove the client passes none of the rest on",
+  "status": 200,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  },
+  "body": {
+    "start": "2026-06-02T13:00:00.000Z",
+    "end": "2026-06-15T13:00:00.000Z",
+    "events": [
+      {
+        "title": "Quarterly planning",
+        "start": "2026-06-02T15:00:00.000Z",
+        "end": "2026-06-02T16:00:00.000Z",
+        "allDay": false,
+        "description": "made-up notes",
+        "location": "made-up room",
+        "attendees": [
+          "someone@example.com"
+        ],
+        "id": "made-up-event-id"
+      }
+    ],
+    "calendarsNotRead": 0,
+    "calendar": "made-up calendar name"
+  }
+}

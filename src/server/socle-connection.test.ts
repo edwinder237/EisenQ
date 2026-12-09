@@ -107,7 +107,7 @@ describe("EisenQ's client on Socle's sign-in", () => {
 });
 
 describe("Connect Socle", () => {
-  it("leaves for Socle's own sign-in with PKCE, asking for Availability's scopes and a refresh token", async () => {
+  it("leaves for Socle's own sign-in with PKCE, asking for Availability's scopes, event names' own and a refresh token", async () => {
     fakeSocle();
     const started = await socleConnection.start(OWNER);
     if (started?.kind !== "ready") throw new Error("not ready");
@@ -117,7 +117,7 @@ describe("Connect Socle", () => {
       response_type: "code",
       client_id: CLIENT_ID,
       redirect_uri: "https://www.eisenq.app/api/socle/callback",
-      scope: "availability:read availability:write availability:calendars offline_access",
+      scope: "availability:read availability:write availability:calendars availability:event-titles offline_access",
       code_challenge_method: "S256",
     });
     expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);

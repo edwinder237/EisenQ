@@ -27,6 +27,8 @@ export const NEW_REFRESH = "made-up-refresh-token-1111111111111111";
 export const CLIENT_ID = "made-up-client-id";
 export const CLIENT_SECRET = "made-up-client-secret";
 const SCOPES = ["availability:read", "availability:write", "availability:calendars", "offline_access"];
+/** The scopes of tokens from a sign-in after EisenQ asked for event names too. */
+export const SCOPES_WITH_NAMES = [...SCOPES, "availability:event-titles"];
 
 /** The settings a test's ~/env needs for the sign-in and for Socle. */
 export const socleEnv = () => ({
@@ -122,13 +124,13 @@ export function fakeSocle(
 /** Saves tokens for a person as a finished "Connect Socle" leaves them: one encrypted value. By default, good for a day. */
 export async function seedSocleTokens(
   userId: string,
-  tokens: { accessToken?: string; refreshToken?: string | null; expiresAt?: number | null } = {},
+  tokens: { accessToken?: string; refreshToken?: string | null; expiresAt?: number | null; scopes?: string[] } = {},
 ) {
   const value = {
     accessToken: tokens.accessToken ?? ACCESS,
     ...(tokens.refreshToken === null ? {} : { refreshToken: tokens.refreshToken ?? REFRESH }),
     ...(tokens.expiresAt === null ? {} : { expiresAt: tokens.expiresAt ?? Date.now() + 86_400_000 }),
-    scopes: SCOPES,
+    scopes: tokens.scopes ?? SCOPES,
   };
   await userSettingsCollection.updateOne(
     { userId },

@@ -1,0 +1,32 @@
+{
+  "origin": "The guide's example in edwinder237/socle#324 (not merged yet), with a third made-up event marked private in its made-up calendar, placed on the made-up busy time of entity-free.available.200",
+  "status": 200,
+  "headers": {
+    "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
+  },
+  "body": {
+    "start": "2026-06-02T13:00:00.000Z",
+    "end": "2026-06-15T13:00:00.000Z",
+    "events": [
+      {
+        "title": "Made-up clinic visit",
+        "start": "2026-06-02T14:00:00.000Z",
+        "end": "2026-06-02T15:00:00.000Z",
+        "allDay": false
+      },
+      {
+        "title": "Quarterly planning",
+        "start": "2026-06-02T15:00:00.000Z",
+        "end": "2026-06-02T16:00:00.000Z",
+        "allDay": false
+      },
+      {
+        "title": "Day off",
+        "start": "2026-06-08",
+        "end": "2026-06-09",
+        "allDay": true
+      }
+    ],
+    "calendarsNotRead": 0
+  }
+}

@@ -5,7 +5,7 @@ import { decrypt, encrypt } from "~/server/crypto";
 import { userSettingsCollection } from "~/server/db";
 import { mcpOrigin } from "~/server/mcp-settings";
 import { socleApiUrlFrom } from "~/server/socle";
-import { AVAILABILITY_SCOPES } from "~/server/socle-availability";
+import { AVAILABILITY_SCOPES, EVENT_NAMES_SCOPE } from "~/server/socle-availability";
 import {
   createSocleClient,
   type PendingSignIn,
@@ -112,7 +112,7 @@ function signIn(): SocleClient | null {
   if (!same) {
     made = {
       config,
-      client: createSocleClient({ ...config, scopes: [...AVAILABILITY_SCOPES, "offline_access"] }),
+      client: createSocleClient({ ...config, scopes: [...AVAILABILITY_SCOPES, EVENT_NAMES_SCOPE, "offline_access"] }),
     };
   }
   return made!.client;
@@ -272,6 +272,15 @@ export const socleConnection = {
   /** Whether the person's tokens are saved. */
   async connected(userId: string): Promise<boolean> {
     return (await loadTokens(userId)) !== null;
+  },
+
+  /**
+   * Whether the person's saved tokens carry a scope, as Socle's sign-in
+   * granted it. Tokens from before EisenQ asked for a scope don't: the person
+   * signs in to Socle once more to get it.
+   */
+  async granted(userId: string, scope: string): Promise<boolean> {
+    return (await loadTokens(userId))?.scopes.includes(scope) ?? false;
   },
 
   /** The person's calls to Socle, with their own tokens; null while the sign-in isn't set up. */
