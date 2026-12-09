@@ -30,7 +30,9 @@ pages through the connect link.
 
 ## What EisenQ shows, to the signed-in owner only
 
-- His free stretches for the next 7 days, and suggested times for a task.
+- His free stretches for the next 7 days, and suggested times for a task. In Task Planning,
+  his busy time from now to 13 days ahead, as "Busy" with "Calendar 1" or "Calendar 2", and
+  the free time around it. Both stay inside the 14 days Socle reads.
 - Why a time isn't free: a reason word and a time range, such as "busy, 10:00 to 12:00".
   Never what the event is: Socle doesn't have that either.
 - Each calendar as "Calendar 1" or "Calendar 2", with its status and when Socle last read it.
@@ -101,6 +103,8 @@ made-up data only, never the owner's real calendar.
 2. **Socle unreachable at account deletion:** acceptable while the owner is the only person,
    as "Deleting" says.
 3. **In-app wording:** as above.
+4. **Task Planning's 13 days** (edwinder237/socle#317, 2026-12-09): acceptable. It asks
+   nothing Socle doesn't already hold, and EisenQ keeps none of it.
 
 *Not part of this: EisenQ's older "Calendar feeds" (iCal addresses the person pastes) is a
 separate feature and doesn't change.*
@@ -160,5 +164,5 @@ first two lines describe the beta before the sign-in.*
 | Whether the revoke was confirmed | After "Disconnect Socle", the screen says the token was revoked, or that Socle's sign-in didn't confirm it | So the owner can report it once, as E10 asks |
 | A log line when the calendars weren't disconnected | `disconnect-socle-calendars-left`, with the status, the problem's type and the request ID only | Legal suggested it |
 | "Add me to Availability" | One press, shown only when Socle is connected and has no such person. It reads the person and, on a 404, registers it with the label `person` and the time zone. It never writes over a person Socle has, and nothing but that press runs it: not opening the screen, not "Ask Socle" | Legal's option A for the made-up first try (E3), built as described there. With the owner's real ID, pressing it is the first real connect |
-| Busy time in Task Planning (Marc, 2026-12-08) | With Socle connected, Task Planning shows Socle's busy time as "Busy" blocks with "Calendar 1" or "Calendar 2", and counts free time around them. It's one more question of the same kind, from now to **13 days** ahead (the note says 7), asked when the owner opens Task Planning or presses "Ask again", at most once an hour otherwise. The answer stays in the open page's memory: not stored, not logged, not sent to the assistant, the AI connectors, a notification or an export. "Can't tell" is drawn as "Can't tell", never as free | Legal wrote that free time on tasks stays within the note. The longer window is new: 13 days is inside what Socle reads of a calendar (14 days), so it shows nothing Socle doesn't already hold |
+| Busy time in Task Planning (Marc, 2026-12-08) | With Socle connected, Task Planning shows Socle's busy time as "Busy" blocks with "Calendar 1" or "Calendar 2", and counts free time around them. It's one more question of the same kind, from now to **13 days** ahead (the note says 7), asked when the owner opens Task Planning or presses "Ask again", at most once an hour otherwise. The answer stays in the open page's memory: not stored, not logged, not sent to the assistant, the AI connectors, a notification or an export. "Can't tell" is drawn as "Can't tell", never as free | In the note since edwinder237/socle#317 (legal, 2026-12-09). |
 | Account deletion | Unchanged: it erases the tokens and doesn't call the sign-out | Legal would like it to. It changes the account-deletion flow, so Marc decides |
