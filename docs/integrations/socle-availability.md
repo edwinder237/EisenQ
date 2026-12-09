@@ -261,7 +261,11 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 "Allow event names" is a sign-in while Socle is connected. Once the new tokens are saved,
 EisenQ revokes the refresh token they replaced at Socle's sign-in. If that revoke isn't
 confirmed, the new tokens stay and one fixed line is logged
-(`replaced-token-not-revoked`): no token and no ID. Not tried against Socle's sign-in yet.
+(`replaced-token-not-revoked`): no token and no ID.
+
+**First live check, 2026-12-09, by Marc:** "Allow event names" completed and no
+`replaced-token-not-revoked` line was logged; "Show event names" answered 200 for both
+calendars; Marc reported that names show in Task Planning. Statuses only: no name was shared.
 
 Legal's conditions for EisenQ are T9 and T10 on edwinder237/socle#317, with T1 (Marc alone,
 his own accounts). Marc paused legal's turn-on checks while EisenQ is in testing (recorded
