@@ -107,8 +107,8 @@ the status and fixed words for the step, such as `sign-in-exchange-refused`.
   "free". EisenQ asks when Task Planning opens, and again only after an hour or when "Ask
   again" is pressed. The answer stays in the open page's memory.
 - **Event names, from Socle** (Marc's yes on edwinder237/socle#317, 2026-12-09: "Yes,
-  private names too"). Built against Socle's pull request edwinder237/socle#324, **not
-  tried against Socle yet**. A calendar's names are off until Marc turns them on for that
+  private names too"). Built against Socle's pull request edwinder237/socle#324 (merged
+  2026-12-09), **not tried against Socle yet**. A calendar's names are off until Marc turns them on for that
   calendar, on the Availability screen, after reading legal's words (T10), every time. Then
   Task Planning shows each event's name in place of "Busy", private events included. What
   holds, in the code and its tests:
@@ -248,8 +248,9 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 
 ## Event names: what's left before they show
 
-1. **Socle** merges edwinder237/socle#324, runs its database change, and adds the scope
-   `availability:event-titles` to EisenQ's client in its Clerk. **EisenQ's change goes live
+1. **Socle** merged edwinder237/socle#324 on 2026-12-09, at the commit EisenQ was built
+   against. Still to do there: its database change, and the scope
+   `availability:event-titles` on EisenQ's client in its Clerk. **EisenQ's change goes live
    after that, not before:** a sign-in that asks for a scope Socle's sign-in doesn't know
    can fail.
 2. **Legal** reviews the new section of the privacy note ("Event names").

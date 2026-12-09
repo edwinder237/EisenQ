@@ -1,5 +1,5 @@
 {
-  "origin": "The guide's example in edwinder237/socle#324 (not merged yet), with a third made-up event marked private in its made-up calendar, placed on the made-up busy time of entity-free.available.200",
+  "origin": "The guide's example in edwinder237/socle#324 (merged 2026-12-09), with a third made-up event marked private in its made-up calendar, placed on the made-up busy time of entity-free.available.200",
   "status": 200,
   "headers": {
     "x-request-id": "7900067e-3fbe-4bd7-8b2b-f7ac13e48b72"
