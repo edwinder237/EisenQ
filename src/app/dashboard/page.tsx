@@ -21,7 +21,7 @@ import type { DeriveInput } from "~/lib/notifications/derive";
 import { REMINDER_LEAD_LABELS, type NotificationPreferences, type NotificationTarget } from "~/lib/notifications/types";
 import { PlanningGrid } from "~/components/PlanningGrid";
 import { useSocleBusy } from "~/hooks/useSocleBusy";
-import { busyEvents, busyNote, cantTellAt } from "~/lib/planner-busy";
+import { busyEvents, busyNote, cantTellAt, socleEventsOn } from "~/lib/planner-busy";
 import type { AssistantRunView } from "~/lib/delegate-prototype";
 import { hasWeekdays, hoursLabel, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
 import { isScheduledOn, nextScheduledDay } from "~/lib/routine";
@@ -690,9 +690,11 @@ export default function HomePage() {
   type PlanningEvent = CalendarEvent & { calendar: string; blocks?: boolean };
   const [planningEvents, setPlanningEvents] = useState<PlanningEvent[]>([]);
   const [planningLoading, setPlanningLoading] = useState(false);
-  // With Socle's Availability connected, its busy time is Task Planning's calendar,
-  // and the feeds' events are the detail on top of it.
-  const socleBusy = useSocleBusy(isCalendarDrawerOpen, socleOffer.connected);
+  // With Socle's Availability connected, its busy time is Task Planning's and
+  // Today's schedule's calendar, and the feeds' events are the detail on top
+  // of it. Asked when the dashboard opens; Task Planning opening replaces an
+  // answer older than an hour.
+  const socleBusy = useSocleBusy(true, socleOffer.connected, isCalendarDrawerOpen);
   const socleBusyAnswer = socleBusy.answer;
   const plannerEvents = useMemo<PlanningEvent[]>(
     () => (socleBusyAnswer ? [...planningEvents, ...busyEvents(socleBusyAnswer.busy, planningEvents, socleBusyAnswer.names?.events ?? [])] : planningEvents),
@@ -1824,6 +1826,9 @@ export default function HomePage() {
     g.events.map(e => ({ ...e, calendar: g.name }))
   );
   const calendarFeedError = calendarGroups.some(g => g.error);
+  // Socle's events today (names where they're on, "Busy" otherwise), on top of the feeds'.
+  const todaysSocleEvents: PlanningEvent[] =
+    socleOffer.connected && socleBusyAnswer ? socleEventsOn(socleBusyAnswer, todaysCalendarEvents, new Date()) : [];
   type ScheduleItem =
     | { kind: "task"; id: string; time: number; task: Task }
     | { kind: "event"; id: string; time: number; event: PlanningEvent };
@@ -1832,7 +1837,7 @@ export default function HomePage() {
       kind: "task" as const, id: t._id,
       time: t.dueDate ? new Date(t.dueDate).getTime() : 0, task: t,
     })),
-    ...todaysCalendarEvents.map(e => ({
+    ...[...todaysCalendarEvents, ...todaysSocleEvents].map(e => ({
       kind: "event" as const, id: e.id,
       time: new Date(e.start).getTime(), event: e,
     })),
@@ -5457,8 +5462,14 @@ export default function HomePage() {
               </div>
               {todaysScheduleItems.length === 0 ? (
                 <div className="pt-1">
-                  <div className="text-[13.5px]" style={{ color: "var(--ink3)" }}>Nothing scheduled today.</div>
-                  <div className="text-[12px] mt-1" style={{ color: "var(--muted)" }}>Add a task with a time, or connect a calendar in settings.</div>
+                  <div className="text-[13.5px]" style={{ color: "var(--ink3)" }}>
+                    {socleOffer.connected && socleBusy.loading ? "Asking Socle…" : "Nothing scheduled today."}
+                  </div>
+                  <div className="text-[12px] mt-1" style={{ color: "var(--muted)" }}>
+                    {socleOffer.connected
+                      ? socleBusy.trouble ?? "Nothing else from Socle for the rest of today."
+                      : "Add a task with a time, or connect a calendar in settings."}
+                  </div>
                 </div>
               ) : (
                 <div className="flex flex-col gap-0.5">
@@ -5482,20 +5493,28 @@ export default function HomePage() {
                       );
                     }
                     const ev = item.event;
+                    // Socle is asked from now on: a block it cut at that time is under way.
+                    const underway = !ev.allDay && new Date(ev.start).getTime() <= Date.now() && new Date(ev.end).getTime() > Date.now();
                     return (
                       <div key={`event-${ev.id}`} className="flex gap-3">
                         <span className="text-[11px] w-[52px] text-right pt-0.5 shrink-0" style={{ color: "var(--muted2)" }}>
-                          {ev.allDay ? "all day" : format(new Date(ev.start), "h:mm")}
+                          {ev.allDay ? "all day" : underway ? "now" : format(new Date(ev.start), "h:mm")}
                         </span>
                         <div className="flex-1 pb-3 pl-[14px] ml-0.5" style={{ borderLeft: "2px solid var(--form-bd)" }}>
                           <div className="text-[13.5px]" style={{ color: "var(--ink2)" }}>{ev.title}</div>
                           <div className="text-[11.5px]" style={{ color: "var(--muted)" }}>
-                            {ev.allDay ? ev.calendar : `${format(new Date(ev.start), "h:mm a")} · ${ev.calendar}`}
+                            {ev.allDay ? ev.calendar : `${format(new Date(ev.start), "h:mm a")}–${format(new Date(ev.end), "h:mm a")} · ${ev.calendar}`}
                           </div>
                         </div>
                       </div>
                     );
                   })}
+                  {socleOffer.connected && socleBusy.trouble && (
+                    <div role="alert" className="flex items-center gap-1.5 pt-1 text-[11.5px]" style={{ color: "var(--muted)" }}>
+                      <AlertCircle className="w-3 h-3" />
+                      {socleBusy.trouble}
+                    </div>
+                  )}
                   {calendarFeedError && (
                     <div className="flex items-center gap-1.5 pt-1 text-[11.5px]" style={{ color: "var(--muted)" }}>
                       <AlertCircle className="w-3 h-3" />

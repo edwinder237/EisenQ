@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { busyEvents, busyNote, cantTellAt, type BusyAnswer, type BusyBlock, type NamedEvent, type PlannerEvent } from "~/lib/planner-busy";
+import { busyEvents, busyNote, cantTellAt, socleEventsOn, type BusyAnswer, type BusyBlock, type NamedEvent, type PlannerEvent } from "~/lib/planner-busy";
 
 // Task Planning's calendar with Socle connected. Made-up times only, built in
 // the machine's own zone so the test reads the same anywhere.
@@ -190,14 +190,50 @@ describe("the line under Task Planning's date", () => {
   });
 });
 
+describe("Today's schedule, from Socle", () => {
+  const today = at(10, 9, 30);
+
+  it("shows today's busy time and named events, and nothing from another day", () => {
+    const answer = {
+      busy: [busy(iso(10, 9, 30), iso(10, 11)), busy(iso(10, 14), iso(10, 15), 2), busy(iso(11, 9), iso(11, 10))],
+      names: { events: [named("Made-up dentist", iso(10, 14), iso(10, 15))], calendarsNotRead: 0 },
+    };
+    expect(spans(socleEventsOn(answer, [], today))).toEqual([
+      ["Busy", iso(10, 9, 30), iso(10, 11)],
+      ["Made-up dentist", iso(10, 14), iso(10, 15)],
+    ]);
+  });
+
+  it("shows a busy day as all day, and what Socle can't tell about as \"Can't tell\", never as free time", () => {
+    const answer = { busy: [busy(iso(10), iso(11), 1), busy(iso(10, 16), iso(10, 18), null, "unknown")] };
+    const events = socleEventsOn(answer, [], today);
+    expect(events.map((event) => [event.title, event.allDay])).toEqual([
+      ["Busy all day", true],
+      ["Can't tell", false],
+    ]);
+  });
+
+  it("doesn't show an event twice when a calendar feed already has it", () => {
+    const answer = {
+      busy: [busy(iso(10, 13), iso(10, 14))],
+      names: { events: [named("Made-up lunch", iso(10, 13), iso(10, 14))], calendarsNotRead: 0 },
+    };
+    expect(socleEventsOn(answer, [feed("Made-up lunch", iso(10, 13), iso(10, 14))], today)).toEqual([]);
+  });
+
+  it("shows \"Busy\" where names aren't on or couldn't be read", () => {
+    expect(spans(socleEventsOn({ busy: [busy(iso(10, 13), iso(10, 14))], names: null }, [], today))).toEqual([["Busy", iso(10, 13), iso(10, 14)]]);
+  });
+});
+
 describe("asking Socle from Task Planning", () => {
   const hook = readFileSync("src/hooks/useSocleBusy.ts", "utf8");
   const page = readFileSync("src/app/dashboard/page.tsx", "utf8");
 
-  it("happens when Task Planning opens or the person asks again: no timer, and an hour between asks", () => {
+  it("happens when the dashboard opens, Task Planning opens, or the person acts: no timer, and an hour between asks", () => {
     expect(hook).not.toMatch(/setInterval|setTimeout|visibilitychange|addEventListener/);
     expect(hook).toContain("Date.now() - askedAt.current >= BUSY_FRESH_MS");
-    expect(page).toContain("useSocleBusy(isCalendarDrawerOpen, socleOffer.connected)");
+    expect(page).toContain("useSocleBusy(true, socleOffer.connected, isCalendarDrawerOpen)");
   });
 
   it("keeps the answer in the page's memory only", () => {
@@ -222,5 +258,7 @@ describe("asking Socle from Task Planning", () => {
     const forget = hook.slice(hook.indexOf("const forget = useCallback"), hook.indexOf("return { answer"));
     expect(forget).toContain("setAnswer(null)");
     expect(forget).toContain("askedAt.current = 0");
+    // Then asks again, for Today's schedule.
+    expect(forget).toContain("setDropped(");
   });
 });

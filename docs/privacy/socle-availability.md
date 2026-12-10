@@ -34,8 +34,8 @@ pages through the connect link.
   his busy time from now to 13 days ahead, as "Busy" with "Calendar 1" or "Calendar 2", and
   the free time around it. Both stay inside the 14 days Socle reads.
 - Why a time isn't free: a reason word and a time range, such as "busy, 10:00 to 12:00".
-  Never what the event is, except in Task Planning for a calendar whose event names he
-  turned on ("Event names", below).
+  Never what the event is, except in Task Planning and on "Today's schedule" for a calendar
+  whose event names he turned on ("Event names", below).
 - Each calendar as "Calendar 1" or "Calendar 2", with its status and when Socle last read it.
 - "Can't tell", never "free", when Socle couldn't read a calendar.
 
@@ -239,3 +239,4 @@ work as before. Socle deletes a calendar's names setting with the calendar.
 | An event also in a calendar feed | Shown once, as the feed's, when the name and the time are the same | No duplicates. Calendar feeds (iCal) are a separate feature, outside this note |
 | The provider's name in T10's words | Read from the calendar adapter's one setting and capitalised, not written in the screen's code. Today that gives legal's words exactly | Marc's rule: the adapter's name is in one setting, since Socle may change provider. If it does, the words change with it, and legal sees them first |
 | The personal-account reminder | A sentence on the screen, next to the setting, outside T10's words | T1 |
+| **Today's schedule, and when EisenQ asks (Marc, 2026-12-10)** | With Socle connected, the dashboard's "Today's schedule" shows the rest of today from the same answer as Task Planning: an event's name where names are on, "Busy" otherwise, "Can't tell" where Socle can't tell. So EisenQ now asks (busy time, then names) **when the dashboard opens**, not only when Task Planning opens; Task Planning opening, "Ask again" and turning a calendar's names on or off ask again, at most once an hour otherwise. No timer. Same window (from now to 13 days ahead), same page memory, nothing stored, logged or sent anywhere else | Marc's ask: "otherwise I can't see what's planned for today". **T10's words say "when you open Task Planning" and aren't changed here:** legal's to reword. A suggestion: "…when you open EisenQ or Task Planning, and pass it to EisenQ, which shows it in Task Planning and Today's schedule only." |

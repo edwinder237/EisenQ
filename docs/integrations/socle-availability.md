@@ -43,7 +43,7 @@ keeps none of it.
 | Comes back from Google | The dashboard, at `?settings=availability&availability_connect=connected`, `refused` or `failed` | Nothing more: the screen opens and reads the sources again |
 | **Disconnect**, on a calendar | `DELETE /api/socle/availability/calendars/{1 or 2}` | `DELETE …/sources/calendar-{n}` |
 | **Ask Socle**, under "When am I free?" | `POST /api/socle/availability/free` | `POST /queries/entity-free`: one question, from now to 7 days ahead, stretches of 15 minutes or more |
-| Opens **Task Planning**, or presses "Ask again" there | `POST /api/socle/availability/busy` | `POST /queries/entity-free`: the same one question, from now to 13 days ahead. Then, when the tokens carry event names' scope, `GET /people/{id}/event-titles` over the same window. At most once an hour, unless "Ask again" is pressed |
+| Opens the **dashboard** or **Task Planning**, or presses "Ask again" there | `POST /api/socle/availability/busy` | `POST /queries/entity-free`: the same one question, from now to 13 days ahead. Then, when the tokens carry event names' scope, `GET /people/{id}/event-titles` over the same window. At most once an hour, unless "Ask again" is pressed |
 | **Show event names** on a calendar, after legal's words, or **Hide event names** | `PUT /api/socle/availability/calendars/{1 or 2}/names` | `PUT …/sources/calendar-{n}/event-titles`, with `{ "show": true }` or `false` |
 | **Allow event names**, shown when the tokens don't carry the scope yet | `POST /api/socle/connect`, as "Connect Socle" | Nothing yet: the person signs in on Socle's own page again. The calendars stay connected |
 | **Disconnect Socle** | `DELETE /api/socle/connection` | `DELETE …/sources/calendar-1` and `…/calendar-2` first. Then the refresh token is revoked at Socle's sign-in, and EisenQ deletes its tokens |
@@ -106,9 +106,15 @@ the status and fixed words for the step, such as `sign-in-exchange-refused`.
   Past 13 days ahead, and when Socle couldn't be asked, the grid says so and doesn't say
   "free". EisenQ asks when Task Planning opens, and again only after an hour or when "Ask
   again" is pressed. The answer stays in the open page's memory.
+- **Today's schedule uses it too** (Marc, 2026-12-10: "otherwise I can't see what's planned
+  for today"). The dashboard's card shows the rest of today from the same answer: names where
+  they're on, "Busy" otherwise, "Can't tell" where Socle can't tell, with the feeds' events
+  and timed tasks. So EisenQ asks when the dashboard opens; Task Planning opening asks again
+  only once the answer is an hour old. Turning a calendar's names on or off asks again at once.
+  T10's words still say "when you open Task Planning": listed for legal in the privacy note.
 - **Event names, from Socle** (Marc's yes on edwinder237/socle#317, 2026-12-09: "Yes,
   private names too"). Built against Socle's pull request edwinder237/socle#324 (merged
-  2026-12-09), **not tried against Socle yet**. A calendar's names are off until Marc turns them on for that
+  2026-12-09), tried live by Marc on 2026-12-09. A calendar's names are off until Marc turns them on for that
   calendar, on the Availability screen, after reading legal's words (T10), every time. Then
   Task Planning shows each event's name in place of "Busy", private events included. What
   holds, in the code and its tests:
@@ -184,7 +190,7 @@ preview deployment can't sign in, since the client lists that one address.
 | `src/server/availability.ts` | What each button does |
 | `src/server/availability-http.ts`, `src/server/socle-sign-in-cookie.ts` and `src/app/api/socle/` | The routes |
 | `src/components/SocleAvailabilityPanel.tsx` | The screen |
-| `src/lib/planner-busy.ts`, `src/hooks/useSocleBusy.ts` | Task Planning: Socle's busy time as blocks, event names from Socle and from the feeds on top, and when it's asked for |
+| `src/lib/planner-busy.ts`, `src/hooks/useSocleBusy.ts` | Task Planning and Today's schedule: Socle's busy time as blocks, event names from Socle and from the feeds on top, and when it's asked for |
 | `src/test/fake-socle-availability.ts` | The tests' Socle and sign-in server. No network |
 
 ## Socle's shared client: the copy
@@ -249,10 +255,9 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 ## Event names: what's left before they show
 
 1. **Socle** merged edwinder237/socle#324 on 2026-12-09, at the commit EisenQ was built
-   against. Still to do there: its database change, and the scope
-   `availability:event-titles` on EisenQ's client in its Clerk. **EisenQ's change goes live
-   after that, not before:** a sign-in that asks for a scope Socle's sign-in doesn't know
-   can fail.
+   against. Its database change is in Production, and the scope
+   `availability:event-titles` is on EisenQ's client in its Clerk (edwinder237/socle#328),
+   both since 2026-12-09. EisenQ's change went live after that (edwinder237/EisenQ#86).
 2. **Legal** reviews the new section of the privacy note ("Event names").
 3. **Marc** presses "Allow event names" (one more sign-in to Socle), then "Show event
    names" on one calendar, a personal account first.
@@ -262,7 +267,11 @@ acceptable, E1 to E8 still apply, and E9 to E12 are new.
 "Allow event names" is a sign-in while Socle is connected. Once the new tokens are saved,
 EisenQ revokes the refresh token they replaced at Socle's sign-in. If that revoke isn't
 confirmed, the new tokens stay and one fixed line is logged
-(`replaced-token-not-revoked`): no token and no ID. Not tried against Socle's sign-in yet.
+(`replaced-token-not-revoked`): no token and no ID.
+
+**First live check, 2026-12-09, by Marc:** "Allow event names" completed and no
+`replaced-token-not-revoked` line was logged; "Show event names" answered 200 for both
+calendars; Marc reported that names show in Task Planning. Statuses only: no name was shared.
 
 Legal's conditions for EisenQ are T9 and T10 on edwinder237/socle#317, with T1 (Marc alone,
 his own accounts). Marc paused legal's turn-on checks while EisenQ is in testing (recorded
