@@ -9,7 +9,8 @@
 // - A calendar feed (iCal), when the person has added one.
 //
 // A name from Socle lives in the open page's memory, shown as plain text in
-// Task Planning and nowhere else. Nothing here stores, logs or sends one.
+// Task Planning and on the dashboard's "Today's schedule", and nowhere else.
+// Nothing here stores, logs or sends one.
 
 import { format } from "date-fns";
 
@@ -201,6 +202,20 @@ export function busyEvents(busy: BusyBlock[], feedEvents: PlannerEvent[], named:
     }
   }
   return out;
+}
+
+/**
+ * Socle's events for one day, for "Today's schedule": the same events Task
+ * Planning shows (names where they're on, "Busy" otherwise, "Can't tell"
+ * where Socle can't tell), cut to those that touch that day. Socle is asked
+ * from now on, so what already ended today isn't there.
+ */
+export function socleEventsOn(answer: Pick<BusyAnswer, "busy" | "names">, feedEvents: PlannerEvent[], day: Date): PlannerEvent[] {
+  const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+  return busyEvents(answer.busy, feedEvents, answer.names?.events ?? [])
+    .filter((event) => new Date(event.start).getTime() < dayEnd && new Date(event.end).getTime() > dayStart)
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
 }
 
 /**

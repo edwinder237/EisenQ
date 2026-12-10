@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BUSY_FRESH_MS, type BusyAnswer } from "~/lib/planner-busy";
 
-// Task Planning's busy time from Socle. Asked when the person opens Task
-// Planning (or presses "Ask again"), and used for an hour at most: no timer
-// asks on its own. The answer lives in this page's memory and nowhere else.
+// Socle's busy time, for Task Planning and "Today's schedule". Asked when the
+// dashboard opens, when Task Planning opens after the answer is an hour old,
+// when the person presses "Ask again", and after they turn a calendar's names
+// on or off: no timer asks on its own. The answer lives in this page's memory
+// and nowhere else.
 
 export interface SocleBusy {
   answer: BusyAnswer | null;
@@ -11,16 +13,22 @@ export interface SocleBusy {
   trouble: string | null;
   loading: boolean;
   askAgain: () => void;
-  /** Drops what the page holds, at once, so Task Planning asks again when it next opens: a calendar's event names were turned on or off. */
+  /** Drops what the page holds, at once, and asks again: a calendar's event names were turned on or off. */
   forget: () => void;
 }
 
 const COULD_NOT_ASK = "Couldn't ask Socle. Try again in a minute.";
 
-export function useSocleBusy(open: boolean, connected: boolean): SocleBusy {
+/**
+ * `open`: whether something on the page shows the answer. `wake`: when it
+ * changes (Task Planning opening), an answer older than an hour is replaced.
+ */
+export function useSocleBusy(open: boolean, connected: boolean, wake?: unknown): SocleBusy {
   const [answer, setAnswer] = useState<BusyAnswer | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Bumped by forget(), so the effect below asks again.
+  const [dropped, setDropped] = useState(0);
   const askedAt = useRef(0);
   // Only the newest ask may speak: an older one, or one made before a disconnect, is dropped.
   const turn = useRef(0);
@@ -57,7 +65,7 @@ export function useSocleBusy(open: boolean, connected: boolean): SocleBusy {
       return;
     }
     if (open && Date.now() - askedAt.current >= BUSY_FRESH_MS) void ask();
-  }, [open, connected, ask]);
+  }, [open, connected, ask, wake, dropped]);
 
   const askAgain = useCallback(() => {
     if (connected) void ask();
@@ -69,6 +77,7 @@ export function useSocleBusy(open: boolean, connected: boolean): SocleBusy {
     setAnswer(null);
     setTrouble(null);
     setLoading(false);
+    setDropped((n) => n + 1);
   }, []);
 
   return { answer, trouble, loading, askAgain, forget };

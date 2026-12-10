@@ -542,7 +542,7 @@ export function SocleAvailabilityPanel({ returned, onConnectionChange, onNamesCh
             Only each account&apos;s main calendar counts, from a day back to 14 days ahead. Private events count as busy, and show their names where you turned names on. Events marked free don&apos;t count, and an invitation you haven&apos;t answered counts as busy. An answer can be an hour behind. So &quot;free&quot; can be wrong.
           </p>
           <p className={`${NOTE} mt-2`} style={{ color: "var(--muted)" }}>
-            Event names show in Task Planning in place of &quot;Busy&quot;, one calendar at a time, and only once you turn them on here. Turn them on for your own personal Google account only: for a work or client account, leave them off unless that organisation allows outside apps to read event details.
+            Event names show in Task Planning and on Today&apos;s schedule in place of &quot;Busy&quot;, one calendar at a time, and only once you turn them on here. Turn them on for your own personal Google account only: for a work or client account, leave them off unless that organisation allows outside apps to read event details.
           </p>
           {status.namesAllowed === false && (
             <div className="mt-2">
