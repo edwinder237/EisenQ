@@ -24,8 +24,8 @@ import { useSocleBusy } from "~/hooks/useSocleBusy";
 import { busyEvents, busyNote, cantTellAt, socleEventsOn } from "~/lib/planner-busy";
 import type { AssistantRunView } from "~/lib/delegate-prototype";
 import { hasWeekdays, hoursLabel, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
-import { isScheduledOn, nextScheduledDay } from "~/lib/routine";
-import { carriesOver, intervalLabel, missedDates, missedLabel, relativeDayLabel, weeklyLabel } from "~/lib/routine";
+import { isOnWeek, isScheduledOn, nextScheduledDay } from "~/lib/routine";
+import { carriesOver, everyWeeksLabel, intervalLabel, missedDates, missedLabel, relativeDayLabel, weeklyLabel } from "~/lib/routine";
 
 // The Delegate quadrant with hand-offs: Assistant hand-offs are real (Claude
 // routine); household hand-offs are a prototype kept in localStorage.
@@ -233,6 +233,8 @@ interface ChecklistItem {
   description?: string;
   frequency: ChecklistFrequency;
   daysOfWeek?: number[];
+  everyWeeks?: number;    // weekly only: every N weeks; unset = every week
+  weeksFrom?: string;     // with everyWeeks: a day in a week it comes up
   completedDates: string[];
   carryOver?: boolean;
   caughtUpThrough?: string;
@@ -760,6 +762,8 @@ export default function HomePage() {
     description: "",
     frequency: "daily" as ChecklistFrequency,
     daysOfWeek: [] as number[],
+    everyWeeks: 1,   // 1 = every week
+    weeksFrom: "",   // with everyWeeks > 1: a day in a week it comes up
     carryOver: null as boolean | null, // null = the default for its frequency
     checklists: [] as RoutineChecklistRef[],
     startTime: "",
@@ -2001,7 +2005,7 @@ export default function HomePage() {
   };
 
   const resetChecklistForm = () => {
-    setChecklistFormData({ title: "", description: "", frequency: "daily", daysOfWeek: [], carryOver: null, checklists: [], startTime: "", dueTime: "", season: null });
+    setChecklistFormData({ title: "", description: "", frequency: "daily", daysOfWeek: [], everyWeeks: 1, weeksFrom: "", carryOver: null, checklists: [], startTime: "", dueTime: "", season: null });
     setEditingChecklistItem(null);
     setShowChecklistForm(false);
   };
@@ -2046,6 +2050,9 @@ export default function HomePage() {
           description: checklistFormData.description.trim() || undefined,
           frequency: checklistFormData.frequency,
           daysOfWeek: checklistFormData.frequency === "weekly" ? checklistFormData.daysOfWeek : undefined,
+          ...(checklistFormData.frequency === "weekly" && checklistFormData.everyWeeks > 1
+            ? { everyWeeks: checklistFormData.everyWeeks, weeksFrom: checklistFormData.weeksFrom || todayStr }
+            : {}),
           carryOver: checklistFormData.carryOver ?? undefined,
           checklists: checklistFormData.checklists,
           ...(checklistFormData.startTime ? { startTime: checklistFormData.startTime } : {}),
@@ -2080,6 +2087,9 @@ export default function HomePage() {
           description: checklistFormData.description.trim() || null,
           frequency: checklistFormData.frequency,
           daysOfWeek: checklistFormData.frequency === "weekly" ? checklistFormData.daysOfWeek : null,
+          ...(checklistFormData.frequency === "weekly" && checklistFormData.everyWeeks > 1
+            ? { everyWeeks: checklistFormData.everyWeeks, weeksFrom: checklistFormData.weeksFrom || todayStr }
+            : { everyWeeks: null }),
           ...(checklistFormData.carryOver !== null ? { carryOver: checklistFormData.carryOver } : {}),
           checklists: checklistFormData.checklists,
           startTime: checklistFormData.startTime || null,
@@ -2122,6 +2132,8 @@ export default function HomePage() {
       description: item.description ?? "",
       frequency: item.frequency,
       daysOfWeek: item.daysOfWeek ?? [],
+      everyWeeks: item.everyWeeks ?? 1,
+      weeksFrom: item.weeksFrom ?? "",
       carryOver: item.carryOver ?? null,
       checklists: item.checklists ?? [],
       startTime: item.startTime ?? "",
@@ -5330,7 +5342,7 @@ export default function HomePage() {
                   const missedRows = carriedChecklistItems.map(({ item, missed }) => {
                       const latest = missed[0]!;
                       const ref: RoutineRef = { kind: "checklist", itemId: item._id, date: latest };
-                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek) : "Daily";
+                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek, item.everyWeeks) : "Daily";
                       return (
                         <div key={`missed-${item._id}`} className="group flex flex-col">
                           <div className="flex items-start gap-[10px]">
@@ -5358,7 +5370,7 @@ export default function HomePage() {
                     ...todaysChecklistItems.map((item, idx) => {
                       const done = isChecklistItemCompletedToday(item);
                       const ref: RoutineRef = { kind: "checklist", itemId: item._id, date: todayStr };
-                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek) : null;
+                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek, item.everyWeeks) : null;
                       // Daily items don't carry over; a quiet count of recent misses instead.
                       const recentMisses = item.frequency === "daily" && !carriesOver(item)
                         ? missedDates({ ...item, caughtUpThrough: undefined }, todayStr, 7).length : 0;
@@ -5964,7 +5976,8 @@ export default function HomePage() {
             if (checklistTab !== "maintenance" && routineEditing) {
               const f = checklistFormData;
               const weekly = f.frequency === "weekly";
-              const nextDay = nextScheduledDay({ frequency: f.frequency, daysOfWeek: f.daysOfWeek, season: f.season ?? undefined },
+              const weeksFrom = f.weeksFrom || todayStr;
+              const nextDay = nextScheduledDay({ frequency: f.frequency, daysOfWeek: f.daysOfWeek, everyWeeks: f.everyWeeks, weeksFrom, season: f.season ?? undefined },
                 editingChecklistItem && isChecklistItemCompletedToday(editingChecklistItem) ? format(addDays(new Date(), 1), "yyyy-MM-dd") : todayStr);
               const by = f.dueTime ? ` ${hoursLabel({ startTime: f.startTime || undefined, dueTime: f.dueTime })}` : "";
               const save = () => void (editingChecklistItem ? handleUpdateChecklistItem() : handleAddChecklistItem());
@@ -5987,6 +6000,16 @@ export default function HomePage() {
                       const next = p.daysOfWeek.includes(d) ? p.daysOfWeek.filter((x) => x !== d) : [...p.daysOfWeek, d];
                       return next.length ? { ...p, daysOfWeek: next } : p;
                     }))}
+                    {weekly && (
+                      <Segmented label="How often" value={String(f.everyWeeks)}
+                        options={[{ id: "1", label: "Weekly" }, { id: "2", label: "2 weeks" }, { id: "3", label: "3 weeks" }, { id: "4", label: "4 weeks" }]}
+                        onChange={(v) => setChecklistFormData((p) => ({ ...p, everyWeeks: Number(v), weeksFrom: p.weeksFrom || todayStr }))} />
+                    )}
+                    {weekly && f.everyWeeks > 1 && (
+                      <Segmented label="Starting" value={isOnWeek({ everyWeeks: f.everyWeeks, weeksFrom }, todayStr) ? "this" : "next"}
+                        options={[{ id: "this", label: "Starting this week" }, { id: "next", label: "Starting next week" }]}
+                        onChange={(v) => setChecklistFormData((p) => ({ ...p, weeksFrom: v === "this" ? todayStr : format(addDays(new Date(), 7), "yyyy-MM-dd") }))} />
+                    )}
                   </section>
                   {timeCard(f, (v) => setChecklistFormData((p) => ({ ...p, ...v })))}
                   {seasonCard(f.season, (s) => setChecklistFormData((p) => ({ ...p, season: s })), "Hidden off-season, never counted as missed")}
@@ -6117,7 +6140,7 @@ export default function HomePage() {
             const daily = checklistItems.filter((i) => i.frequency === "daily");
             const weeklyItems = checklistItems.filter((i) => i.frequency === "weekly");
             const routineSub = (i: ChecklistItem) => [
-              i.frequency === "weekly" ? weekdaysLabel(i.daysOfWeek ?? []) || "No days set" : "",
+              i.frequency === "weekly" ? [weekdaysLabel(i.daysOfWeek ?? []) || "No days set", everyWeeksLabel(i.everyWeeks)].filter(Boolean).join(", ") : "",
               hoursLabel(i),
               i.season ? seasonLabel(i.season).replace(" → ", " – ") : "",
               i.checklists?.length ? `Checklist: ${i.checklists.map((c) => c.name).join(", ")}` : "",

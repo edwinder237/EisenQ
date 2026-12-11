@@ -3,7 +3,7 @@ import { checklistItemsCollection, maintenanceItemsCollection, tasksCollection }
 import { refuseErased } from "~/server/account-erasure";
 import type { RoutineChecklistRef, RoutineRef, Task, TaskChecklist } from "~/server/db/schema";
 import { loadMyndlistCredentials, copyChecklistFromMyndlist } from "~/server/myndlist";
-import { carriesOver, missedDates } from "~/lib/routine";
+import { carriesOver, isScheduledOn, missedDates } from "~/lib/routine";
 
 // A routine item with checklists attached gets a "run" each time it comes up:
 // a task linked to that occurrence by routineRef, carrying fresh copies of the
@@ -17,12 +17,6 @@ interface Occurrence {
   checklists: RoutineChecklistRef[];
 }
 
-function isScheduledToday(frequency: "daily" | "weekly", daysOfWeek: number[] | undefined, today: string) {
-  if (frequency === "daily") return true;
-  const [y, m, d] = today.split("-").map(Number);
-  return daysOfWeek?.includes(new Date(y!, m! - 1, d).getDay()) ?? false;
-}
-
 /** The occurrences on the routine card today that have checklists attached. */
 async function dueOccurrences(userId: string, today: string): Promise<Occurrence[]> {
   const out: Occurrence[] = [];
@@ -30,7 +24,7 @@ async function dueOccurrences(userId: string, today: string): Promise<Occurrence
   const items = await checklistItemsCollection.find({ userId, "checklists.0": { $exists: true } }).toArray();
   for (const item of items) {
     const dates: string[] = [];
-    if (isScheduledToday(item.frequency, item.daysOfWeek, today)) dates.push(today);
+    if (isScheduledOn(item, today)) dates.push(today);
     if (carriesOver(item)) {
       const missed = missedDates({ ...item, createdAt: item.createdAt.toISOString() }, today);
       if (missed[0]) dates.push(missed[0]); // the card shows one row per item: the latest miss

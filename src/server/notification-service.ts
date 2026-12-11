@@ -307,6 +307,8 @@ export async function loadDeriveInputs(
             title: 1,
             frequency: 1,
             daysOfWeek: 1,
+            everyWeeks: 1,
+            weeksFrom: 1,
             completedDates: 1,
             carryOver: 1,
             caughtUpThrough: 1,
@@ -362,6 +364,8 @@ export async function loadDeriveInputs(
       {
         frequency: c.frequency,
         ...(c.daysOfWeek ? { daysOfWeek: c.daysOfWeek } : {}),
+        ...(c.everyWeeks ? { everyWeeks: c.everyWeeks } : {}),
+        ...(c.weeksFrom ? { weeksFrom: c.weeksFrom } : {}),
         completedDates: c.completedDates ?? [],
         ...(c.carryOver !== undefined ? { carryOver: c.carryOver } : {}),
         ...(c.caughtUpThrough ? { caughtUpThrough: c.caughtUpThrough } : {}),

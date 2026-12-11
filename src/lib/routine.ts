@@ -8,6 +8,10 @@ export interface RoutineItemLike {
   /** Only active between these "MM-DD" days each year; quiet (never due or missed) outside. */
   season?: MaintenanceSeason;
   daysOfWeek?: number[];
+  /** Weekly only: every this many weeks (2 = every other week). Unset or 1: every week. */
+  everyWeeks?: number;
+  /** With everyWeeks: a day in a week the item comes up ("YYYY-MM-DD"). */
+  weeksFrom?: string;
   completedDates: string[];
   carryOver?: boolean;
   caughtUpThrough?: string;
@@ -40,11 +44,32 @@ export function carriesOver(item: Pick<RoutineItemLike, "frequency" | "carryOver
   return item.carryOver ?? item.frequency === "weekly";
 }
 
-/** Whether the item comes up on this day: its weekdays, inside its season. */
-export function isScheduledOn(item: Pick<RoutineItemLike, "frequency" | "daysOfWeek" | "season">, ymd: string): boolean {
+/** The Monday of the week a day is in (weeks run Monday to Sunday, as the day picker). */
+function mondayOf(ymd: string): Date {
+  const d = parseYmd(ymd);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
+/** Whole weeks from `from`'s week to `ymd`'s week; negative before it. */
+function weeksBetween(from: string, ymd: string): number {
+  return Math.round((mondayOf(ymd).getTime() - mondayOf(from).getTime()) / (7 * 86_400_000));
+}
+
+type ScheduleFields = Pick<RoutineItemLike, "frequency" | "daysOfWeek" | "season" | "everyWeeks" | "weeksFrom">;
+
+/** Whether a weekly item's week is one it comes up in: every week, or every N weeks from weeksFrom's week. */
+export function isOnWeek(item: Pick<RoutineItemLike, "everyWeeks" | "weeksFrom">, ymd: string): boolean {
+  const every = item.everyWeeks ?? 1;
+  if (every <= 1 || !item.weeksFrom) return true;
+  return ((weeksBetween(item.weeksFrom, ymd) % every) + every) % every === 0;
+}
+
+/** Whether the item comes up on this day: its weekdays (in its weeks), inside its season. */
+export function isScheduledOn(item: ScheduleFields, ymd: string): boolean {
   if (!inSeason(ymd, item.season)) return false;
   if (item.frequency === "daily") return true;
-  return item.daysOfWeek?.includes(parseYmd(ymd).getDay()) ?? false;
+  return (item.daysOfWeek?.includes(parseYmd(ymd).getDay()) ?? false) && isOnWeek(item, ymd);
 }
 
 /**
@@ -94,15 +119,22 @@ export function intervalLabel(days: number): string {
   return `Every ${days}d`;
 }
 
-/** Cadence of a weekly routine item: "Sun", "Mon · Thu". Daily items need none. */
-export function weeklyLabel(daysOfWeek: number[] | undefined): string | null {
+/** "every 2 wks", or null for every week. */
+export function everyWeeksLabel(everyWeeks: number | undefined): string | null {
+  return everyWeeks && everyWeeks > 1 ? `every ${everyWeeks} wks` : null;
+}
+
+/** Cadence of a weekly routine item: "Sun", "Mon · Thu", "Wed · every 2 wks". Daily items need none. */
+export function weeklyLabel(daysOfWeek: number[] | undefined, everyWeeks?: number): string | null {
   if (!daysOfWeek?.length) return null;
-  if (daysOfWeek.length === 7) return "Daily";
-  return [...daysOfWeek].sort((a, b) => a - b).map(d => DAY_SHORT[d]).join(" · ");
+  const every = everyWeeksLabel(everyWeeks);
+  if (daysOfWeek.length === 7 && !every) return "Daily";
+  const days = daysOfWeek.length === 7 ? "Every day" : [...daysOfWeek].sort((a, b) => a - b).map(d => DAY_SHORT[d]).join(" · ");
+  return every ? `${days} · ${every}` : days;
 }
 
 /** First day on or after `from` the item comes up (its weekdays, in season), or null within two years. */
-export function nextScheduledDay(item: Pick<RoutineItemLike, "frequency" | "daysOfWeek" | "season">, from: string): string | null {
+export function nextScheduledDay(item: ScheduleFields, from: string): string | null {
   for (let i = 0; i < 730; i++) {
     const day = addDays(from, i);
     if (isScheduledOn(item, day)) return day;
