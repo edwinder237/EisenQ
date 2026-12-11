@@ -137,6 +137,8 @@ export interface ChecklistItem {
   description?: string;        // Optional detail, shown on demand from the routine card
   frequency: ChecklistFrequency;
   daysOfWeek?: number[];       // 0=Sunday..6=Saturday, only for weekly
+  everyWeeks?: number;         // weekly only: every N weeks (2..8); unset = every week
+  weeksFrom?: string;          // with everyWeeks: "YYYY-MM-DD", a day in a week it comes up
   completedDates: string[];    // Array of "YYYY-MM-DD" strings
   // Missed occurrences stay on the routine card until done or dismissed. Unset
   // means the default: weekly items carry over, daily ones don't.

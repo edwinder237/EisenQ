@@ -19,16 +19,21 @@ const timeFields = {
   season: z.object({ start: md, end: md }).refine((s) => s.start !== s.end, "Season start and end must differ").nullable().optional(),
 };
 const TIME_KEYS = ["startTime", "dueTime", "season"] as const;
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD");
+// Weekly only: every N weeks, counted from the week of `weeksFrom`. 1 = every week.
+const everyWeeks = z.number().int().min(1).max(8);
 
 const createChecklistSchema = z.object({
   title: z.string().min(1, "Title is required").max(200, "Title too long"),
   description: z.string().max(2000, "Description too long").optional(),
   frequency: z.enum(["daily", "weekly"]),
   daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
+  everyWeeks: everyWeeks.optional(),
+  weeksFrom: ymd.optional(),
   carryOver: z.boolean().optional(),
   checklists: checklistRefsSchema.optional(),
   ...timeFields,
-});
+}).refine((b) => !(b.everyWeeks && b.everyWeeks > 1) || b.weeksFrom, { message: "weeksFrom is needed with everyWeeks", path: ["weeksFrom"] });
 
 const updateChecklistSchema = z.object({
   _id: z.string().min(1, "Checklist item ID is required"),
@@ -36,6 +41,9 @@ const updateChecklistSchema = z.object({
   description: z.string().max(2000).nullable().optional(),
   frequency: z.enum(["daily", "weekly"]).optional(),
   daysOfWeek: z.array(z.number().int().min(0).max(6)).nullable().optional(),
+  // null (or 1) clears: every week again.
+  everyWeeks: everyWeeks.nullable().optional(),
+  weeksFrom: ymd.nullable().optional(),
   sortOrder: z.number().int().min(0).optional(),
   carryOver: z.boolean().optional(),
   // Undo of a resolved miss puts these back as they were
@@ -43,7 +51,7 @@ const updateChecklistSchema = z.object({
   completedDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
   checklists: checklistRefsSchema.optional(),
   ...timeFields,
-});
+}).refine((b) => !(b.everyWeeks && b.everyWeeks > 1) || b.weeksFrom, { message: "weeksFrom is needed with everyWeeks", path: ["weeksFrom"] });
 
 const toggleCompletionSchema = z.object({
   _id: z.string().min(1),
@@ -101,6 +109,9 @@ export async function POST(request: NextRequest) {
       description: body.description?.trim() ? body.description : undefined,
       frequency: body.frequency,
       daysOfWeek: body.frequency === "weekly" ? (body.daysOfWeek ?? []) : undefined,
+      ...(body.frequency === "weekly" && body.everyWeeks && body.everyWeeks > 1
+        ? { everyWeeks: body.everyWeeks, weeksFrom: body.weeksFrom }
+        : {}),
       completedDates: [],
       carryOver: body.carryOver,
       checklists: body.checklists?.length ? body.checklists : undefined,
@@ -141,7 +152,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const { _id, daysOfWeek, description, caughtUpThrough, startTime, dueTime, season, ...restUpdateData } = parseResult.data;
+    const { _id, daysOfWeek, everyWeeks, weeksFrom, description, caughtUpThrough, startTime, dueTime, season, ...restUpdateData } = parseResult.data;
 
     if (!ObjectId.isValid(_id)) {
       return NextResponse.json({ error: "Invalid checklist item ID format" }, { status: 400 });
@@ -159,6 +170,18 @@ export async function PUT(request: NextRequest) {
       unset.daysOfWeek = "" as const;
     } else if (daysOfWeek !== undefined) {
       updateOperation.$set.daysOfWeek = daysOfWeek;
+    }
+
+    // Every N weeks: a number over 1 sets it with its starting week; null, 1,
+    // or a switch to every day clears both.
+    if (everyWeeks === null || everyWeeks === 1 || restUpdateData.frequency === "daily") {
+      unset.everyWeeks = "" as const;
+      unset.weeksFrom = "" as const;
+    } else if (everyWeeks !== undefined) {
+      updateOperation.$set.everyWeeks = everyWeeks;
+      updateOperation.$set.weeksFrom = weeksFrom;
+    } else if (weeksFrom) {
+      updateOperation.$set.weeksFrom = weeksFrom;
     }
 
     // An empty or null description clears it
