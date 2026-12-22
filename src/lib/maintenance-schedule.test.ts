@@ -3,10 +3,12 @@ import {
   effectiveDueDate,
   hoursLabel,
   inSeason,
+  maintenanceState,
   nextDueAfterDone,
   nextOccurrence,
   pastDueTime,
   seasonLabel,
+  untilLabel,
   weekdaysLabel,
   type ScheduleLike,
 } from "./maintenance-schedule";
@@ -123,5 +125,37 @@ describe("next routine day", () => {
     expect(nextScheduledDay(car, "2026-11-24")).toBe("2026-11-25");
     expect(nextScheduledDay(car, "2026-12-02")).toBe("2027-04-05");
     expect(nextScheduledDay({ frequency: "daily" as const }, "2026-12-02")).toBe("2026-12-02");
+  });
+});
+
+describe("the maintenance list's dot and next date", () => {
+  const dentist: ScheduleLike = { intervalDays: 182, nextDueDate: "2027-06-20" };
+
+  it("is active, with its next date, when it's on its way", () => {
+    expect(maintenanceState(dentist, "2026-12-22", "10:00")).toEqual({ state: "active", next: "2027-06-20" });
+  });
+
+  it("needs you when it's due today, late, or today's deadline has passed", () => {
+    expect(maintenanceState({ ...dentist, nextDueDate: "2026-12-22" }, "2026-12-22", "10:00").state).toBe("due");
+    expect(maintenanceState({ ...dentist, nextDueDate: "2026-12-20" }, "2026-12-22", "10:00").state).toBe("due");
+    expect(maintenanceState({ ...dentist, nextDueDate: "2026-12-22", dueTime: "09:00" }, "2026-12-22", "10:00").state).toBe("due");
+  });
+
+  it("is done when done today, with the date it comes back", () => {
+    expect(maintenanceState({ ...dentist, lastCompletedDate: "2026-12-22" }, "2026-12-22", "10:00")).toEqual({ state: "done", next: "2027-06-20" });
+  });
+
+  it("is quiet off-season, until the season's first day", () => {
+    // "Move the car", in winter: back on the first Monday or Wednesday from April 1.
+    expect(maintenanceState({ ...car, nextDueDate: "2026-12-02" }, "2026-12-22", "10:00")).toEqual({ state: "quiet", next: "2027-04-05" });
+  });
+
+  it("says how far off a day is", () => {
+    expect(untilLabel("2026-12-22", "2026-12-22")).toBe("today");
+    expect(untilLabel("2026-12-23", "2026-12-22")).toBe("tomorrow");
+    expect(untilLabel("2026-12-30", "2026-12-22")).toBe("in 8 days");
+    expect(untilLabel("2027-01-12", "2026-12-22")).toBe("in 3 wks");
+    expect(untilLabel("2027-06-20", "2026-12-22")).toBe("in 6 mo");
+    expect(untilLabel("2028-12-22", "2026-12-22")).toBe("in 2 yrs");
   });
 });

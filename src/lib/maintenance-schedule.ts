@@ -133,3 +133,32 @@ export function hoursLabel(item: Pick<ScheduleLike, "startTime" | "dueTime">): s
 export function pastDueTime(item: ScheduleLike, today: string, nowHm: string): boolean {
   return !!item.dueTime && effectiveDueDate(item, today) === today && item.lastCompletedDate !== today && nowHm > item.dueTime;
 }
+
+/**
+ * Where an item stands today, for the maintenance list's dot:
+ *  - "due":    due today or late (or today's deadline has passed): it needs you now;
+ *  - "done":   done today;
+ *  - "quiet":  outside its season: paused until the season comes back;
+ *  - "active": scheduled, on its way.
+ * `next` is the day it next shows on Today's routine.
+ */
+export type MaintenanceState = "due" | "done" | "quiet" | "active";
+export function maintenanceState(item: ScheduleLike, today: string, nowHm: string): { state: MaintenanceState; next: string } {
+  const next = effectiveDueDate(item, today);
+  if (item.lastCompletedDate === today) return { state: "done", next: item.nextDueDate };
+  if (next <= today || pastDueTime(item, today, nowHm)) return { state: "due", next };
+  if (item.season && !inSeason(today, item.season)) return { state: "quiet", next };
+  return { state: "active", next };
+}
+
+/** How far off a day is: "today", "tomorrow", "in 5 days", "in 3 wks", "in 6 mo", "in 2 yrs". */
+export function untilLabel(ymd: string, today: string): string {
+  const days = Math.round((parse(ymd).getTime() - parse(today).getTime()) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days < 14) return `in ${days} days`;
+  if (days < 60) return `in ${Math.round(days / 7)} wks`;
+  if (days < 365) return `in ${Math.round(days / 30.44)} mo`;
+  const years = Math.round(days / 365);
+  return years === 1 ? "in 1 yr" : `in ${years} yrs`;
+}
