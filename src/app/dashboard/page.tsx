@@ -23,7 +23,7 @@ import { PlanningGrid } from "~/components/PlanningGrid";
 import { useSocleBusy } from "~/hooks/useSocleBusy";
 import { busyEvents, busyNote, cantTellAt, socleEventsOn } from "~/lib/planner-busy";
 import type { AssistantRunView } from "~/lib/delegate-prototype";
-import { hasWeekdays, hoursLabel, pastDueTime, seasonLabel, weekdaysLabel, type MaintenanceSeason } from "~/lib/maintenance-schedule";
+import { hasWeekdays, hoursLabel, maintenanceState, pastDueTime, seasonLabel, untilLabel, weekdaysLabel, type MaintenanceSeason, type MaintenanceState } from "~/lib/maintenance-schedule";
 import { isOnWeek, isScheduledOn, nextScheduledDay } from "~/lib/routine";
 import { carriesOver, everyWeeksLabel, intervalLabel, missedDates, missedLabel, relativeDayLabel, weeklyLabel } from "~/lib/routine";
 
@@ -6187,6 +6187,14 @@ export default function HomePage() {
               </section>
             );
             const maintSorted = [...maintenanceItems].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+            // Green: active (or done today). Red: needs you now. Hollow grey: off-season, paused until it comes back.
+            const stateDot = (state: MaintenanceState) => (
+              <span aria-hidden className="inline-block shrink-0 rounded-full" style={{
+                width: 8, height: 8,
+                background: state === "due" ? "var(--tag-fg)" : state === "quiet" ? "transparent" : "var(--q-eliminate)",
+                border: state === "quiet" ? "1.5px solid var(--muted)" : undefined,
+              }} />
+            );
 
             return (
               <div className="flex flex-col gap-5" style={{ padding: "16px 22px 28px" }}>
@@ -6213,13 +6221,19 @@ export default function HomePage() {
                           const late = maintenanceDaysLate(m);
                           const doneToday = isMaintenanceDoneToday(m);
                           const missedTime = late === 0 && pastDueTime(m, todayStr, format(new Date(), "HH:mm"));
-                          const dueText = doneToday ? "Done today"
+                          const { state, next } = maintenanceState(m, todayStr, format(new Date(), "HH:mm"));
+                          // The day it next shows on Today's routine, with the year when it isn't this one.
+                          const nextDate = format(parseYmd(next), next.slice(0, 4) === todayStr.slice(0, 4) ? "EEE, MMM d" : "EEE, MMM d, yyyy");
+                          const dueText = doneToday ? `Done today · next ${nextDate}`
                             : late > 0 ? `${late} day${late === 1 ? "" : "s"} late`
                             : missedTime ? `Missed ${hoursLabel({ dueTime: m.dueTime }).replace("by ", "")}`
-                            : late === 0 ? "Due today" : `Due ${format(parseYmd(m.nextDueDate), "EEE, MMM d")}`;
+                            : late === 0 ? "Due today"
+                            : state === "quiet" ? `Off-season · back ${nextDate}`
+                            : `Next ${nextDate} · ${untilLabel(next, todayStr)}`;
                           return (
                             <button key={m._id} onClick={() => { setEditingMaintenanceItem(m); setMaintenanceFormData(maintenanceFormFrom(m)); setShowMaintenanceForm(true); }}
                               className={rowBtn} style={{ padding: "10px 14px", minHeight: 56, borderTop: idx ? "1px solid var(--line2)" : undefined }}>
+                              {stateDot(state)}
                               <span className="flex-1 flex flex-col gap-0.5 min-w-0">
                                 <span className="text-[15px] break-words" style={{ color: "var(--ink)" }}>{m.title}</span>
                                 <span className="text-[12px] break-words" style={{ color: "var(--muted)" }}>
@@ -6231,6 +6245,14 @@ export default function HomePage() {
                           );
                         })}
                       </div>
+                    )}
+                    {maintSorted.length > 0 && (
+                      <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]" style={{ color: "var(--muted)" }}>
+                        <span className="flex items-center gap-1.5">{stateDot("active")}Active</span>
+                        <span className="flex items-center gap-1.5">{stateDot("due")}Needs you now</span>
+                        <span className="flex items-center gap-1.5">{stateDot("quiet")}Off-season</span>
+                        <span>· Each one shows on Today&apos;s routine on its next date.</span>
+                      </p>
                     )}
                     {primary("+ New maintenance item", () => { resetMaintenanceForm(); setShowMaintenanceForm(true); })}
                   </>
