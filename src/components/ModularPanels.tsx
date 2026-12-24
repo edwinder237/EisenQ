@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { CalendarDays, LayoutGrid, X } from "lucide-react";
+import { CalendarClock, LayoutGrid, Sun, X } from "lucide-react";
 import { cn } from "~/lib/utils";
 
 // The modular layout, served at /v2 only. The dashboard page renders the same
@@ -9,14 +9,16 @@ import { cn } from "~/lib/utils";
 // true and render nothing but their children when it is false, so /dashboard
 // keeps its markup exactly.
 
-export type PanelId = "today" | "matrix";
+export type PanelId = "planner" | "matrix" | "today";
 
+// Left to right, in the row and in the dock.
 const PANELS: { id: PanelId; label: string; icon: typeof X }[] = [
-  { id: "today", label: "Today", icon: CalendarDays },
+  { id: "planner", label: "Planner", icon: CalendarClock },
   { id: "matrix", label: "Matrix", icon: LayoutGrid },
+  { id: "today", label: "Today", icon: Sun },
 ];
 
-const ALL_OPEN: Record<PanelId, boolean> = { today: true, matrix: true };
+const ALL_OPEN: Record<PanelId, boolean> = { planner: true, matrix: true, today: true };
 const STORAGE_KEY = "eisenq-v2-panels";
 
 function readStored(): Record<PanelId, boolean> | null {
@@ -24,11 +26,20 @@ function readStored(): Record<PanelId, boolean> | null {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<Record<PanelId, unknown>>;
-    const open = { today: parsed.today !== false, matrix: parsed.matrix !== false };
+    // A panel the stored choice has never heard of starts open.
+    const open = { planner: parsed.planner !== false, matrix: parsed.matrix !== false, today: parsed.today !== false };
     // A stored state with everything hidden would leave an empty page.
-    return open.today || open.matrix ? open : null;
+    return PANELS.some((p) => open[p.id]) ? open : null;
   } catch {
     return null;
+  }
+}
+
+function store(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Private mode or a full disk: the choice lasts for this visit only.
   }
 }
 
@@ -45,17 +56,44 @@ export function usePanels() {
   const toggle = useCallback((id: PanelId) => {
     setOpen((prev) => {
       const next = { ...prev, [id]: !prev[id] };
-      if (!next.today && !next.matrix) return prev;
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Private mode or a full disk: the choice lasts for this visit only.
-      }
+      if (!PANELS.some((p) => next[p.id])) return prev;
+      store(STORAGE_KEY, next);
       return next;
     });
   }, []);
 
   return { open, toggle };
+}
+
+/**
+ * A remembered set of hidden things (the matrix's quadrants), out of `total`.
+ * The last one showing can't be hidden.
+ */
+export function useHiddenSet(storageKey: string, total: number) {
+  const [hidden, setHidden] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const parsed: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(parsed)) {
+        const ids = parsed.filter((x): x is string => typeof x === "string");
+        if (ids.length < total) setHidden(ids);
+      }
+    } catch {
+      // Unreadable: show everything.
+    }
+  }, [storageKey, total]);
+
+  const toggle = useCallback((id: string) => {
+    setHidden((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      if (next.length >= total) return prev;
+      store(storageKey, next);
+      return next;
+    });
+  }, [storageKey, total]);
+
+  return { hidden, toggle };
 }
 
 /** The row the panels sit in. On large screens it fills the window and each panel scrolls by itself. */
@@ -68,11 +106,13 @@ export function PanelRow({ modular, children }: { modular: boolean; children: Re
   );
 }
 
-export function Panel({ modular, open, title, onHide, className, children }: {
+export function Panel({ modular, open, title, onHide, actions, className, children }: {
   modular: boolean;
   open: boolean;
   title: string;
   onHide: () => void;
+  /** Controls for the panel's header. They drop under the title when the panel is narrow. */
+  actions?: ReactNode;
   className?: string;
   children: ReactNode;
 }) {
@@ -84,25 +124,65 @@ export function Panel({ modular, open, title, onHide, className, children }: {
       className={cn("rounded-2xl flex flex-col min-w-0 lg:min-h-0", className)}
       style={{ background: "color-mix(in srgb, var(--ink) 5%, transparent)", border: "1px solid var(--line)" }}
     >
-      <div className="flex items-center gap-2 pl-[18px] pr-1 py-1 shrink-0">
-        <h2 style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="flex-1 text-[20px] font-normal leading-tight">
-          {title}
-        </h2>
-        <button
-          onClick={onHide}
-          aria-label={`Hide ${title}`}
-          title={`Hide ${title}`}
-          className="w-11 h-11 flex items-center justify-center rounded-[10px] opacity-70 hover:opacity-100 transition-opacity"
-          style={{ color: "var(--ink3)" }}
-        >
-          <X className="w-4 h-4" />
-        </button>
+      <div className="@container shrink-0">
+        <div className="flex flex-wrap items-center gap-x-2 pl-[18px] pr-1 py-1">
+          <h2 style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="flex-1 text-[20px] font-normal leading-tight whitespace-nowrap">
+            {title}
+          </h2>
+          {actions && (
+            <div className="order-last w-full pb-2 pr-3 @2xl:order-none @2xl:w-auto @2xl:pb-0 @2xl:pr-0">{actions}</div>
+          )}
+          <button
+            onClick={onHide}
+            aria-label={`Hide ${title}`}
+            title={`Hide ${title}`}
+            className="w-11 h-11 flex items-center justify-center rounded-[10px] opacity-70 hover:opacity-100 transition-opacity"
+            style={{ color: "var(--ink3)" }}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
       {/* @container: what is inside lays itself out by the panel's width, not the window's. */}
       <div className="@container px-[14px] pb-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
         {children}
       </div>
     </section>
+  );
+}
+
+/** One toggle per quadrant: pressed while that quadrant shows in the matrix. */
+export function QuadrantFilter({ items, hidden, onToggle }: {
+  items: { id: string; label: string; color: string }[];
+  hidden: string[];
+  onToggle: (id: string) => void;
+}) {
+  return (
+    <div role="group" aria-label="Quadrants shown" className="flex flex-wrap items-center gap-1.5">
+      {items.map(({ id, label, color }) => {
+        const on = !hidden.includes(id);
+        return (
+          <button
+            key={id}
+            onClick={() => onToggle(id)}
+            aria-pressed={on}
+            title={on ? `Hide ${label}` : `Show ${label}`}
+            className="flex items-center gap-[7px] h-8 px-[11px] rounded-full text-[12.5px] transition-colors"
+            style={{
+              color: on ? "var(--ink)" : "var(--muted5)",
+              background: on ? "var(--surface)" : "transparent",
+              border: `1px solid ${on ? "var(--surface-bd)" : "var(--line)"}`,
+            }}
+          >
+            <span
+              className="w-[8px] h-[8px] rounded-full shrink-0"
+              style={on ? { background: color } : { border: `1.5px solid ${color}` }}
+            />
+            {label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -126,7 +206,7 @@ export function PanelDock({ open, onToggle }: { open: Record<PanelId, boolean>; 
             onClick={() => onToggle(id)}
             aria-pressed={on}
             title={on ? `Hide ${label}` : `Show ${label}`}
-            className="flex items-center gap-2 h-11 px-4 rounded-[11px] text-[13.5px] font-medium transition-colors"
+            className="flex items-center gap-2 h-11 px-3 sm:px-4 rounded-[11px] text-[13.5px] font-medium transition-colors"
             style={{
               color: "var(--bg)",
               opacity: on ? 1 : 0.62,
