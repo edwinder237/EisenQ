@@ -531,6 +531,8 @@ export default function HomePage() {
   // panel (Task Planning's day grid, on the page) is showing.
   const quadrantFilter = useHiddenSet("eisenq-v2-quadrants", 4);
   const plannerPanelOn = modular && panels.open.planner;
+  // Modular layout: the "Wear" advice shows two lines until it is clicked.
+  const [wearOpen, setWearOpen] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -4202,13 +4204,15 @@ export default function HomePage() {
     `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   // The greeting, the weather line and the focus goals: under the masthead on
-  // /dashboard, at the top of the Today panel in the modular layout, where
-  // the top bar carries the greeting itself.
+  // /dashboard. In the modular layout the top bar carries the greeting, and
+  // the rest is a strip above the quadrants (or, with the matrix hidden, a
+  // card at the top of the Today panel): one row where its panel is wide,
+  // stacked where it is narrow.
   const greetingBlock = (
-    <div className={modular ? "flex flex-col gap-4 rounded-2xl mb-[14px]" : "flex flex-col md:flex-row md:items-start md:justify-between gap-5 md:gap-10 mb-[22px] pb-[22px]"}
-      style={modular ? { background: "var(--card)", border: "1px solid var(--card-bd)", padding: "18px 24px" } : { borderBottom: "1px solid var(--line)" }}>
+    <div className={modular ? "flex flex-col @3xl:flex-row @3xl:items-start @3xl:justify-between gap-4 @3xl:gap-10 rounded-2xl mb-[14px]" : "flex flex-col md:flex-row md:items-start md:justify-between gap-5 md:gap-10 mb-[22px] pb-[22px]"}
+      style={modular ? { background: "var(--card)", border: "1px solid var(--card-bd)", padding: "16px 22px" } : { borderBottom: "1px solid var(--line)" }}>
       {(!modular || weatherSummary) && (
-      <div>
+      <div className={modular ? "min-w-0 @3xl:flex-1" : undefined}>
         {!modular && (
         <>
         <div style={{ fontFamily: "var(--font-serif)" }} className="text-[27px] md:text-[34px] font-normal leading-[1.1]">
@@ -4228,7 +4232,15 @@ export default function HomePage() {
               </span>
               {weatherSummary.label} · feels {weatherSummary.feels}°
             </span>
-            {clothingSuggestion && (
+            {clothingSuggestion && (modular ? (
+              // On a line of its own under the weather and the place; click for all of it.
+              <button type="button" onClick={() => setWearOpen((v) => !v)} aria-expanded={wearOpen}
+                title={wearOpen ? "Show less" : "Show all"}
+                className={cn("order-last basis-full text-left leading-[1.5]", !wearOpen && "line-clamp-2")}>
+                <span className="text-[10px] tracking-[0.1em] uppercase" style={{ color: "var(--muted2)" }}>Wear</span>
+                &nbsp;&nbsp;{clothingSuggestion}
+              </button>
+            ) : (
               <>
                 <span className="w-[3px] h-[3px] rounded-full" style={{ background: "var(--muted6)" }} />
                 <span>
@@ -4236,15 +4248,15 @@ export default function HomePage() {
                   &nbsp;&nbsp;{clothingSuggestion}
                 </span>
               </>
-            )}
-            <span className="w-[3px] h-[3px] rounded-full" style={{ background: "var(--muted6)" }} />
+            ))}
+            <span className={modular ? "hidden" : "w-[3px] h-[3px] rounded-full"} style={{ background: "var(--muted6)" }} />
             <span className="flex items-center gap-1.5"><MapPin className="w-[13px] h-[13px]" />{weatherLocation}</span>
           </div>
         )}
       </div>
       )}
       {/* in focus — active goals across all periods */}
-      <div className={modular ? "" : "md:text-right md:shrink-0 md:pt-2 md:min-w-[240px]"}>
+      <div className={modular ? "@3xl:text-right @3xl:shrink-0 @3xl:min-w-[220px] @3xl:max-w-[40%]" : "md:text-right md:shrink-0 md:pt-2 md:min-w-[240px]"}>
         <div className="text-[10px] tracking-[0.14em] uppercase mb-[9px]" style={{ color: "var(--muted2)" }}>In focus</div>
         {focusGoals.length > 0 ? (
           <div className="flex flex-col gap-[13px]">
@@ -4252,12 +4264,12 @@ export default function HomePage() {
               const counts = goalTaskCounts.get(goal._id);
               return (
                 <div key={goal._id} onClick={() => setIsGoalsExpanded(true)} className="cursor-pointer">
-                  <div className={modular ? "flex items-baseline gap-2" : "flex items-baseline gap-2 md:justify-end"}>
+                  <div className={modular ? "flex items-baseline gap-2 @3xl:justify-end" : "flex items-baseline gap-2 md:justify-end"}>
                     <span className="text-[9px] tracking-[0.1em] uppercase shrink-0" style={{ color: "var(--muted3)" }}>{goalTagLabel(goal)}</span>
                     <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[17px] leading-[1.2]">{goal.title}</span>
                   </div>
                   {counts && counts.total > 0 && (
-                    <div className={modular ? "flex items-center gap-2 mt-[6px]" : "flex items-center gap-2 md:justify-end mt-[6px]"}>
+                    <div className={modular ? "flex items-center gap-2 @3xl:justify-end mt-[6px]" : "flex items-center gap-2 md:justify-end mt-[6px]"}>
                       <div className="w-[80px] h-[4px] rounded-full overflow-hidden" style={{ background: "var(--line3)" }}>
                         <div className="h-full" style={{ width: `${(counts.done / counts.total) * 100}%`, background: "var(--pill-active)" }} />
                       </div>
@@ -4267,7 +4279,7 @@ export default function HomePage() {
                 </div>
               );
             })}
-            <div className={modular ? "flex items-center gap-3" : "flex items-center gap-3 md:justify-end"}>
+            <div className={modular ? "flex items-center gap-3 @3xl:justify-end" : "flex items-center gap-3 md:justify-end"}>
               {focusMoreCount > 0 && (
                 <button onClick={() => setIsGoalsExpanded(true)} className="text-[12px] font-semibold" style={{ color: "var(--accent)" }}>
                   +{focusMoreCount} more
@@ -4625,14 +4637,14 @@ export default function HomePage() {
             <div onClick={() => setPaymentsDrawerOpen(true)}
               className="flex flex-wrap items-center justify-between gap-x-[22px] gap-y-[14px] rounded-[14px] px-[22px] py-[15px] cursor-pointer"
               style={{ background: "var(--card)", border: "1px solid var(--card-bd)" }}>
-              <div className="flex items-center gap-[13px]">
+              <div className={modular ? "flex flex-wrap items-center gap-x-[13px] gap-y-2 min-w-0" : "flex items-center gap-[13px]"}>
                 <span className="text-[11px] tracking-[0.12em] uppercase" style={{ color: "var(--muted2)" }}>Payments due</span>
                 {renderPaymentsDateNav()}
                 <span className="w-[13px] h-[13px] rounded-full shrink-0" style={{ border: "1.5px solid var(--accent)" }} />
                 <span className="text-[15px] font-semibold" style={{ color: "var(--ink)" }}>{fmtMoney(paymentsSummary.totalDue)}</span>
                 <span className="text-[12px]" style={{ color: "var(--muted)" }}>· {paymentsSummary.count} payment{paymentsSummary.count === 1 ? "" : "s"}</span>
               </div>
-              <div className="flex items-center gap-5 text-[12.5px]" style={{ color: "var(--muted)" }}>
+              <div className={modular ? "flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px]" : "flex items-center gap-5 text-[12.5px]"} style={{ color: "var(--muted)" }}>
                 <span>Income <span style={{ color: "var(--ink3)" }}>{fmtMoney(paymentsSummary.income)}</span></span>
                 <span>Day ends <span className="font-semibold" style={{ color: paymentsSummary.dayEnds >= 0 ? "#16a34a" : "var(--tag-fg)" }}>
                   {paymentsSummary.dayEnds >= 0 ? "+" : "−"}{fmtMoney(paymentsSummary.dayEnds)}
@@ -4640,7 +4652,7 @@ export default function HomePage() {
               </div>
             </div>
           ) : (
-            <div className="flex items-center gap-[10px] px-1 pt-1.5 pb-0.5 text-[12.5px]" style={{ color: "var(--muted)" }}>
+            <div className={modular ? "flex flex-wrap items-center gap-x-[10px] gap-y-1 px-1 pt-1.5 pb-0.5 text-[12.5px]" : "flex items-center gap-[10px] px-1 pt-1.5 pb-0.5 text-[12.5px]"} style={{ color: "var(--muted)" }}>
               <span className="w-[15px] h-[15px] rounded-full flex items-center justify-center text-[9px]" style={{ border: "1.5px solid var(--accent)", color: "var(--accent)" }}>✓</span>
               {renderPaymentsDateNav()}
               Nothing due{paymentsDateIsToday ? " today" : ""} — day ends <span className="font-semibold" style={{ color: "var(--ink3)" }}>+{fmtMoney(paymentsSummary.income)}</span>
@@ -5643,9 +5655,10 @@ export default function HomePage() {
       <PanelRow modular={modular}>
       {modular && (
         <Panel modular open={panels.open.planner} title="Planner" onHide={() => panels.toggle("planner")}
-          className={panels.open.matrix ? sidePanelCls : "lg:flex-1"}>
-          {/* Task Planning's day grid, on the page: the same data and handlers as the drawer. */}
-          <div className="flex items-center justify-between gap-2 mb-3">
+          className={panels.open.matrix ? sidePanelCls : "lg:flex-1"} bodyClassName="lg:flex lg:flex-col">
+          {/* Task Planning's day grid, on the page: the same data and handlers as the drawer.
+              It fills the panel, so the hours are the only thing here that scrolls. */}
+          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
             <button onClick={() => setSelectedDate(subDays(selectedDate, 1))} aria-label="Previous day" title="Previous day"
               className="w-10 h-10 flex items-center justify-center rounded-[10px] hover:bg-[var(--hover)]" style={{ color: "var(--ink3)" }}>
               <ChevronLeft className="w-5 h-5" />
@@ -5664,8 +5677,9 @@ export default function HomePage() {
               <ChevronRight className="w-5 h-5" />
             </button>
           </div>
-          <div className="rounded-lg" style={{ background: "var(--card)" }}>
+          <div className="rounded-lg lg:flex lg:flex-col lg:flex-1 lg:min-h-0" style={{ background: "var(--card)" }}>
             <PlanningGrid
+              fill
               days={[startOfDay(selectedDate)]}
               events={plannerEvents}
               tasks={tasks}
@@ -5677,7 +5691,7 @@ export default function HomePage() {
               onCreateAt={openCalendarTaskForCreateAt}
             />
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mt-[10px] px-1 text-[12px]" style={{ color: "var(--muted5)" }}>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mt-[10px] px-1 text-[12px] shrink-0" style={{ color: "var(--muted5)" }}>
             <span>Click a free slot to plan it · drag a task to move it</span>
             <button onClick={() => setIsCalendarDrawerOpen(true)} className="font-semibold" style={{ color: "var(--accent)" }}>Week &amp; month ›</button>
           </div>
@@ -5687,6 +5701,7 @@ export default function HomePage() {
       <Panel modular={modular} open={panels.open.matrix} title="Priority Matrix" onHide={() => panels.toggle("matrix")} className="lg:flex-1"
         actions={<QuadrantFilter items={MATRIX_ORDER.map((q) => ({ id: q, label: MATRIX_META[q].name, color: MATRIX_META[q].color }))}
           hidden={quadrantFilter.hidden} onToggle={quadrantFilter.toggle} />}>
+      {modular && greetingBlock}
       {/* ===== Priority Matrix (hero) ===== */}
       <div className={modular ? "" : "mx-auto max-w-[1320px] px-5 md:px-10 pb-16"}>
         <div className={modular ? cn("flex flex-wrap items-baseline gap-3", searchQuery.trim() ? "mb-3" : "hidden") : "flex flex-wrap items-baseline gap-3 mt-2 mb-[18px]"}>
@@ -6003,7 +6018,7 @@ export default function HomePage() {
       {modular && (
         <Panel modular open={panels.open.today} title="Today" onHide={() => panels.toggle("today")}
           className={panels.open.matrix || panels.open.planner ? sidePanelCls : "lg:flex-1"}>
-          {greetingBlock}
+          {!panels.open.matrix && greetingBlock}
           {todaySections}
         </Panel>
       )}

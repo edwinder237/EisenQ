@@ -106,7 +106,7 @@ export function PanelRow({ modular, children }: { modular: boolean; children: Re
   );
 }
 
-export function Panel({ modular, open, title, onHide, actions, className, children }: {
+export function Panel({ modular, open, title, onHide, actions, className, bodyClassName, children }: {
   modular: boolean;
   open: boolean;
   title: string;
@@ -114,6 +114,7 @@ export function Panel({ modular, open, title, onHide, actions, className, childr
   /** Controls for the panel's header. They drop under the title when the panel is narrow. */
   actions?: ReactNode;
   className?: string;
+  bodyClassName?: string;
   children: ReactNode;
 }) {
   if (!modular) return <>{children}</>;
@@ -122,7 +123,9 @@ export function Panel({ modular, open, title, onHide, actions, className, childr
     <section
       aria-label={title}
       className={cn("rounded-2xl flex flex-col min-w-0 lg:min-h-0", className)}
-      style={{ background: "color-mix(in srgb, var(--ink) 5%, transparent)", border: "1px solid var(--line)" }}
+      // scrollbar-color is inherited: every scroller inside the panel (the planner's
+      // grid too) gets a thumb in the theme's colors and no track, light or dark.
+      style={{ background: "color-mix(in srgb, var(--ink) 5%, transparent)", border: "1px solid var(--line)", scrollbarColor: "var(--muted6) transparent" }}
     >
       <div className="@container shrink-0">
         <div className="flex flex-wrap items-center gap-x-2 pl-[18px] pr-1 py-1">
@@ -144,7 +147,7 @@ export function Panel({ modular, open, title, onHide, actions, className, childr
         </div>
       </div>
       {/* @container: what is inside lays itself out by the panel's width, not the window's. */}
-      <div className="@container px-[14px] pb-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+      <div className={cn("@container px-[14px] pb-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto [scrollbar-width:thin]", bodyClassName)}>
         {children}
       </div>
     </section>
