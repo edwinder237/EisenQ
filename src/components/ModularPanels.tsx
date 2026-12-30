@@ -43,6 +43,19 @@ function store(key: string, value: unknown) {
   }
 }
 
+/** True on screens wide enough for the panels to sit side by side (Tailwind's lg). False until mounted. */
+export function useIsLarge() {
+  const [large, setLarge] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setLarge(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return large;
+}
+
 /** Which panels are showing. Remembered on this device; at least one stays open. */
 export function usePanels() {
   const [open, setOpen] = useState(ALL_OPEN);
