@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { isBlankStep, requiredStepsLeft, stepProgress } from "~/lib/checklist-steps";
 import { LinkifiedText } from "~/components/LinkifiedText";
 import { AssistantPanel, type AssistantSuggestion } from "~/components/AssistantPanel";
@@ -102,7 +103,7 @@ import toast, { Toaster } from "react-hot-toast";
 import { UserButton, useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Panel, PanelDock, PanelRow, QuadrantFilter, useHiddenSet, usePanels } from "~/components/ModularPanels";
+import { Panel, PanelDock, PanelRow, QuadrantFilter, useHiddenSet, useIsLarge, usePanels } from "~/components/ModularPanels";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -533,6 +534,21 @@ export default function HomePage() {
   const plannerPanelOn = modular && panels.open.planner;
   // Modular layout: the "Wear" advice shows two lines until it is clicked.
   const [wearOpen, setWearOpen] = useState(false);
+  // Modular layout, large screens: the task editor docks beside the matrix as
+  // a panel instead of opening over the page. `taskSlot` is where it docks.
+  const isLarge = useIsLarge();
+  const [taskSlot, setTaskSlot] = useState<HTMLDivElement | null>(null);
+  const taskDocked = modular && isLarge && taskSlot !== null;
+  const dockTask = (node: ReactNode) => (taskDocked && taskSlot ? createPortal(node, taskSlot) : node);
+  // Modular layout: every scrollbar on the page (drawers and dialogs too) takes
+  // the theme's colors, so none shows a white track in dark mode.
+  useEffect(() => {
+    if (!modular) return;
+    const root = document.documentElement;
+    const before = root.style.scrollbarColor;
+    root.style.scrollbarColor = "var(--muted6) transparent";
+    return () => { root.style.scrollbarColor = before; };
+  }, [modular]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -3608,20 +3624,48 @@ export default function HomePage() {
     setIsModalOpen(true);
   };
 
-  const openTaskForEdit = async (task: Task) => {
-    setEditingTask(task);
+  const taskFormOf = (task: Task) => {
     const taskDate = task.dueDate ? new Date(task.dueDate) : null;
-    setFormData({
+    const duration: number | "" = task.duration ?? "";
+    return {
       title: task.title,
       description: task.description ?? "",
       quadrant: task.quadrant,
       priority: task.priority,
       dueDate: taskDate ? format(taskDate, "yyyy-MM-dd") : "",
       dueTime: taskDate ? format(taskDate, "HH:mm") : "12:00",
-      duration: task.duration ?? "",
+      duration,
       goalId: task.goalId ?? "",
       linkedParentId: task.linkedParentId ?? ""
-    });
+    };
+  };
+
+  // Docked editor only: the matrix stays clickable beside it, so opening
+  // another task (or a new one) could drop edits that Save hasn't sent yet.
+  // Ask first. True when it is fine to go on.
+  const leaveDockedTask = async () => {
+    if (!taskDocked || !isModalOpen) return true;
+    const saved = editingTask ? taskFormOf(editingTask) : null;
+    const dirty = saved
+      ? (Object.keys(saved) as (keyof typeof saved)[]).some((k) => String(formData[k]) !== String(saved[k]))
+      : formData.title.trim() !== "" || formData.description.trim() !== "";
+    if (dirty && !(await confirm({
+      title: "Discard unsaved changes?",
+      message: `Your edits to "${formData.title || "this task"}" haven't been saved.`,
+      confirmLabel: "Discard",
+      destructive: true,
+    }))) return false;
+    void flushAllStepOps();
+    setNewSubtaskTitle("");
+    cancelEditSubtask();
+    setNestPickerOpen(false);
+    return true;
+  };
+
+  const openTaskForEdit = async (task: Task) => {
+    if (editingTask?._id !== task._id && !(await leaveDockedTask())) return;
+    setEditingTask(task);
+    setFormData(taskFormOf(task));
     setIsModalOpen(true);
 
     // Fetch subtasks if this is a parent task (not a subtask itself)
@@ -6015,9 +6059,12 @@ export default function HomePage() {
         )}
       </div>
       </Panel>
+      {/* Where the task editor docks. `contents`: empty, it takes no room in the row. */}
+      {modular && <div ref={setTaskSlot} className="contents" />}
       {modular && (
+        // While a task is open beside the matrix, Today gives way on all but very wide screens.
         <Panel modular open={panels.open.today} title="Today" onHide={() => panels.toggle("today")}
-          className={panels.open.matrix || panels.open.planner ? sidePanelCls : "lg:flex-1"}>
+          className={cn(panels.open.matrix || panels.open.planner ? sidePanelCls : "lg:flex-1", taskDocked && isModalOpen && "max-[1899px]:hidden")}>
           {!panels.open.matrix && greetingBlock}
           {todaySections}
         </Panel>
@@ -6957,7 +7004,8 @@ export default function HomePage() {
         </>
       )}
 
-      {/* Floating Action Button */}
+      {/* Floating Action Button. The pop-up editor covers it; the docked one would sit under it, so it steps aside. */}
+      {!(taskDocked && isModalOpen) && (
       <button
         onClick={() => openModalForQuadrant("urgent-important")}
         className="cta fixed bottom-20 right-4 md:bottom-24 md:right-6 p-3 md:p-4 rounded-full shadow-lg transition-colors z-40"
@@ -6966,12 +7014,17 @@ export default function HomePage() {
       >
         <Plus className="w-5 h-5 md:w-6 md:h-6" />
       </button>
+      )}
 
-      {/* Task editor */}
-      {isModalOpen && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-50" style={{ background: "var(--overlay)" }}>
-          <div className="w-full max-w-[520px] max-h-[90vh] flex flex-col rounded-[18px] overflow-hidden"
-            style={{ background: "var(--drawer)", border: "1px solid var(--drawer-bd)", color: "var(--ink)", boxShadow: "0 30px 70px -30px rgba(70,55,30,0.5)" }}>
+      {/* Task editor: a pop-up, or (modular layout, large screens) a panel docked beside the matrix. */}
+      {isModalOpen && dockTask(
+        <div className={taskDocked ? "flex min-w-0 lg:min-h-0 lg:w-[400px] xl:w-[440px] 2xl:w-[480px] lg:shrink-0" : "fixed inset-0 flex items-center justify-center p-4 z-50"}
+          role={taskDocked ? "complementary" : undefined} aria-label={taskDocked ? "Task details" : undefined}
+          style={taskDocked ? undefined : { background: "var(--overlay)" }}>
+          <div className={taskDocked ? "w-full flex flex-col rounded-2xl overflow-hidden [&_*]:[scrollbar-width:thin]" : "w-full max-w-[520px] max-h-[90vh] flex flex-col rounded-[18px] overflow-hidden"}
+            style={taskDocked
+              ? { background: "var(--drawer)", border: "1px solid var(--drawer-bd)", color: "var(--ink)" }
+              : { background: "var(--drawer)", border: "1px solid var(--drawer-bd)", color: "var(--ink)", boxShadow: "0 30px 70px -30px rgba(70,55,30,0.5)" }}>
 
             {/* header */}
             <div className="flex items-center justify-between shrink-0" style={{ padding: "15px 22px", borderBottom: "1px solid var(--line2)", background: "var(--form-bg)" }}>
