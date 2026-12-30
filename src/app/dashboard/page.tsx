@@ -499,9 +499,11 @@ type SortableRowHandle = Pick<ReturnType<typeof useSortable>, "listeners" | "set
 
 // One "Up next" row. The grip inside is the drag handle; rows that follow their
 // due date (or are done) render the same but stay put.
-function SortableTaskRow({ id, disabled, children }: {
+function SortableTaskRow({ id, disabled, selected, children }: {
   id: string;
   disabled: boolean;
+  /** Modular layout: this row's task is the one open in the middle pane. */
+  selected?: boolean;
   children: (handle: SortableRowHandle) => ReactNode;
 }) {
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
@@ -513,8 +515,8 @@ function SortableTaskRow({ id, disabled, children }: {
         transition,
         position: "relative",
         zIndex: isDragging ? 10 : undefined,
-        background: isDragging ? "var(--surface)" : undefined,
-        boxShadow: isDragging ? "0 0 0 6px var(--surface), 0 10px 24px -10px rgba(0,0,0,0.45)" : undefined,
+        background: isDragging ? "var(--surface)" : selected ? "var(--chip)" : undefined,
+        boxShadow: isDragging ? "0 0 0 6px var(--surface), 0 10px 24px -10px rgba(0,0,0,0.45)" : selected ? "0 0 0 6px var(--chip)" : undefined,
       }}>
       {children({ listeners, setActivatorNodeRef, isDragging })}
     </div>
@@ -4720,6 +4722,11 @@ export default function HomePage() {
       ][visibleQuadrants.length - 1];
   // A side panel's width beside the matrix; alone, a panel takes the row.
   const sidePanelCls = "lg:w-[300px] xl:w-[320px] 2xl:w-[360px] lg:shrink-0";
+  // Modular layout with a task open: three panes, as in a mail app. The matrix
+  // narrows to a list on the left, the task takes the wide middle, and the
+  // planner stays on the right.
+  const taskOpen = taskDocked && isModalOpen;
+  const listPanelCls = "lg:w-[400px] xl:w-[460px] 2xl:w-[540px] lg:shrink-0";
 
   return (
     <div className={modular ? "min-h-screen lg:h-dvh lg:flex lg:flex-col lg:overflow-hidden" : "min-h-screen"} style={{ color: "var(--ink)" }}>
@@ -5697,52 +5704,8 @@ export default function HomePage() {
 
       {/* Modular layout only: PanelRow and Panel render just their children on /dashboard. */}
       <PanelRow modular={modular}>
-      {modular && (
-        <Panel modular open={panels.open.planner} title="Planner" onHide={() => panels.toggle("planner")}
-          className={panels.open.matrix ? sidePanelCls : "lg:flex-1"} bodyClassName="lg:flex lg:flex-col">
-          {/* Task Planning's day grid, on the page: the same data and handlers as the drawer.
-              It fills the panel, so the hours are the only thing here that scrolls. */}
-          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
-            <button onClick={() => setSelectedDate(subDays(selectedDate, 1))} aria-label="Previous day" title="Previous day"
-              className="w-10 h-10 flex items-center justify-center rounded-[10px] hover:bg-[var(--hover)]" style={{ color: "var(--ink3)" }}>
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <div className="text-center min-w-0">
-              <div className="text-[14.5px] font-semibold flex items-center justify-center gap-2" style={{ color: "var(--ink)" }}>
-                {format(selectedDate, "EEEE, MMM d")}
-                {(planningLoading || socleBusy.loading) && <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--muted)" }} />}
-              </div>
-              {isToday(selectedDate)
-                ? <span className="text-[12px] font-medium" style={{ color: "var(--accent)" }}>Today</span>
-                : <button onClick={() => setSelectedDate(new Date())} className="text-[12px] font-semibold" style={{ color: "var(--accent)" }}>Back to today</button>}
-            </div>
-            <button onClick={() => setSelectedDate(addDays(selectedDate, 1))} aria-label="Next day" title="Next day"
-              className="w-10 h-10 flex items-center justify-center rounded-[10px] hover:bg-[var(--hover)]" style={{ color: "var(--ink3)" }}>
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-          <div className="rounded-lg lg:flex lg:flex-col lg:flex-1 lg:min-h-0" style={{ background: "var(--card)" }}>
-            <PlanningGrid
-              fill
-              days={[startOfDay(selectedDate)]}
-              events={plannerEvents}
-              tasks={tasks}
-              goals={goals}
-              loading={(planningLoading && icalFeeds.length > 0) || socleBusy.loading}
-              cantTell={socleOffer.connected ? plannerCantTell : undefined}
-              onSchedule={scheduleTaskAt}
-              onOpenTask={openCalendarTaskForEdit}
-              onCreateAt={openCalendarTaskForCreateAt}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mt-[10px] px-1 text-[12px] shrink-0" style={{ color: "var(--muted5)" }}>
-            <span>Click a free slot to plan it · drag a task to move it</span>
-            <button onClick={() => setIsCalendarDrawerOpen(true)} className="font-semibold" style={{ color: "var(--accent)" }}>Week &amp; month ›</button>
-          </div>
-        </Panel>
-      )}
       {!modular && todaySections}
-      <Panel modular={modular} open={panels.open.matrix} title="Priority Matrix" onHide={() => panels.toggle("matrix")} className="lg:flex-1"
+      <Panel modular={modular} open={panels.open.matrix} title="Priority Matrix" onHide={() => panels.toggle("matrix")} className={taskOpen ? listPanelCls : "lg:flex-1"}
         actions={<QuadrantFilter items={MATRIX_ORDER.map((q) => ({ id: q, label: MATRIX_META[q].name, color: MATRIX_META[q].color }))}
           hidden={quadrantFilter.hidden} onToggle={quadrantFilter.toggle} />}>
       {modular && greetingBlock}
@@ -5827,7 +5790,8 @@ export default function HomePage() {
                             </div>
                           </div>
                         ) : (
-                        <div style={{ borderLeft: `2px solid ${meta.color}`, paddingLeft: 14 }}>
+                        <div style={{ borderLeft: `2px solid ${meta.color}`, paddingLeft: 14,
+                          ...(taskOpen && editingTask?._id === nextAction._id ? { background: "var(--chip)", boxShadow: "6px 0 0 6px var(--chip)", borderRadius: "0 6px 6px 0" } : {}) }}>
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] tracking-[0.1em] uppercase" style={{ color: "var(--muted3)" }}>{meta.nextLabel}</span>
                             <button onClick={() => handleDemoteNextAction(quadrant)} title="Demote — leave no next action"
@@ -5922,7 +5886,7 @@ export default function HomePage() {
                                     <span className="flex-1 h-px" style={{ background: "var(--line2)" }} />
                                   </div>
                                 )}
-                                <SortableTaskRow id={t._id} disabled={!draggable}>
+                                <SortableTaskRow id={t._id} disabled={!draggable} selected={taskOpen && editingTask?._id === t._id}>
                                 {(handle) => (<>
                                   <span className={cn("qcheck", t.status === "completed" && "checked")}
                                     style={{ opacity: t.status !== "completed" && checklistGate(t) ? 0.5 : undefined }}
@@ -6059,12 +6023,56 @@ export default function HomePage() {
         )}
       </div>
       </Panel>
-      {/* Where the task editor docks. `contents`: empty, it takes no room in the row. */}
+      {/* Where the task editor docks: the wide middle pane. `contents`: empty, it takes no room in the row. */}
       {modular && <div ref={setTaskSlot} className="contents" />}
       {modular && (
-        // While a task is open beside the matrix, Today gives way on all but very wide screens.
+        <Panel modular open={panels.open.planner} title="Planner" onHide={() => panels.toggle("planner")}
+          className={cn(panels.open.matrix || taskOpen ? sidePanelCls : "lg:flex-1", taskOpen && "max-[1279px]:hidden")} bodyClassName="lg:flex lg:flex-col">
+          {/* Task Planning's day grid, on the page: the same data and handlers as the drawer.
+              It fills the panel, so the hours are the only thing here that scrolls. */}
+          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
+            <button onClick={() => setSelectedDate(subDays(selectedDate, 1))} aria-label="Previous day" title="Previous day"
+              className="w-10 h-10 flex items-center justify-center rounded-[10px] hover:bg-[var(--hover)]" style={{ color: "var(--ink3)" }}>
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <div className="text-center min-w-0">
+              <div className="text-[14.5px] font-semibold flex items-center justify-center gap-2" style={{ color: "var(--ink)" }}>
+                {format(selectedDate, "EEEE, MMM d")}
+                {(planningLoading || socleBusy.loading) && <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--muted)" }} />}
+              </div>
+              {isToday(selectedDate)
+                ? <span className="text-[12px] font-medium" style={{ color: "var(--accent)" }}>Today</span>
+                : <button onClick={() => setSelectedDate(new Date())} className="text-[12px] font-semibold" style={{ color: "var(--accent)" }}>Back to today</button>}
+            </div>
+            <button onClick={() => setSelectedDate(addDays(selectedDate, 1))} aria-label="Next day" title="Next day"
+              className="w-10 h-10 flex items-center justify-center rounded-[10px] hover:bg-[var(--hover)]" style={{ color: "var(--ink3)" }}>
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="rounded-lg lg:flex lg:flex-col lg:flex-1 lg:min-h-0" style={{ background: "var(--card)" }}>
+            <PlanningGrid
+              fill
+              days={[startOfDay(selectedDate)]}
+              events={plannerEvents}
+              tasks={tasks}
+              goals={goals}
+              loading={(planningLoading && icalFeeds.length > 0) || socleBusy.loading}
+              cantTell={socleOffer.connected ? plannerCantTell : undefined}
+              onSchedule={scheduleTaskAt}
+              onOpenTask={openCalendarTaskForEdit}
+              onCreateAt={openCalendarTaskForCreateAt}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mt-[10px] px-1 text-[12px] shrink-0" style={{ color: "var(--muted5)" }}>
+            <span>Click a free slot to plan it · drag a task to move it</span>
+            <button onClick={() => setIsCalendarDrawerOpen(true)} className="font-semibold" style={{ color: "var(--accent)" }}>Week &amp; month ›</button>
+          </div>
+        </Panel>
+      )}
+      {modular && (
+        // While a task is open, Today gives way on all but very wide screens (and the planner on small ones).
         <Panel modular open={panels.open.today} title="Today" onHide={() => panels.toggle("today")}
-          className={cn(panels.open.matrix || panels.open.planner ? sidePanelCls : "lg:flex-1", taskDocked && isModalOpen && "max-[1899px]:hidden")}>
+          className={cn(panels.open.matrix || panels.open.planner || taskOpen ? sidePanelCls : "lg:flex-1", taskOpen && "max-[2199px]:hidden")}>
           {!panels.open.matrix && greetingBlock}
           {todaySections}
         </Panel>
@@ -7005,7 +7013,7 @@ export default function HomePage() {
       )}
 
       {/* Floating Action Button. The pop-up editor covers it; the docked one would sit under it, so it steps aside. */}
-      {!(taskDocked && isModalOpen) && (
+      {!taskOpen && (
       <button
         onClick={() => openModalForQuadrant("urgent-important")}
         className="cta fixed bottom-20 right-4 md:bottom-24 md:right-6 p-3 md:p-4 rounded-full shadow-lg transition-colors z-40"
@@ -7018,7 +7026,7 @@ export default function HomePage() {
 
       {/* Task editor: a pop-up, or (modular layout, large screens) a panel docked beside the matrix. */}
       {isModalOpen && dockTask(
-        <div className={taskDocked ? "flex min-w-0 lg:min-h-0 lg:w-[400px] xl:w-[440px] 2xl:w-[480px] lg:shrink-0" : "fixed inset-0 flex items-center justify-center p-4 z-50"}
+        <div className={taskDocked ? "flex min-w-0 lg:min-h-0 lg:flex-1" : "fixed inset-0 flex items-center justify-center p-4 z-50"}
           role={taskDocked ? "complementary" : undefined} aria-label={taskDocked ? "Task details" : undefined}
           style={taskDocked ? undefined : { background: "var(--overlay)" }}>
           <div className={taskDocked ? "w-full flex flex-col rounded-2xl overflow-hidden [&_*]:[scrollbar-width:thin]" : "w-full max-w-[520px] max-h-[90vh] flex flex-col rounded-[18px] overflow-hidden"}
@@ -7084,7 +7092,7 @@ export default function HomePage() {
             </div>
 
             {/* body */}
-            <div className="flex-1 overflow-y-auto" style={{ padding: "22px" }}>
+            <div className="flex-1 overflow-y-auto" style={{ padding: taskDocked ? "26px max(26px, calc((100% - 760px) / 2))" : "22px" }}>
               <input
                 type="text"
                 autoFocus={!editingTask}
@@ -7609,7 +7617,7 @@ export default function HomePage() {
             </div>
 
             {/* footer */}
-            <div className="flex items-center justify-between gap-3 shrink-0" style={{ padding: "13px 22px", borderTop: "1px solid var(--line2)", background: "var(--form-bg)" }}>
+            <div className="flex items-center justify-between gap-3 shrink-0" style={{ padding: taskDocked ? "13px max(26px, calc((100% - 760px) / 2))" : "13px 22px", borderTop: "1px solid var(--line2)", background: "var(--form-bg)" }}>
               {editingTask ? (
                 <div className="flex items-center gap-4">
                   <button onClick={() => void (async () => {
