@@ -230,6 +230,22 @@ body.paper {
   );
 }
 
+/* The task drawer inside the /v2 matrix panel */
+@keyframes taskDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+}
+.task-drawer {
+  animation: taskDrawerIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-drawer {
+    animation: none;
+  }
+}
+
 /* Drawer animations */
 @keyframes slideInFromRight {
   from {

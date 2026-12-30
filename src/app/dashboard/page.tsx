@@ -103,7 +103,7 @@ import toast, { Toaster } from "react-hot-toast";
 import { UserButton, useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Panel, PanelDock, PanelRow, QuadrantFilter, useHiddenSet, useIsLarge, usePanels } from "~/components/ModularPanels";
+import { Panel, PanelDock, PanelRow, QuadrantFilter, useHiddenSet, useMinWidth, usePanels, type PanelId } from "~/components/ModularPanels";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -536,9 +536,11 @@ export default function HomePage() {
   const plannerPanelOn = modular && panels.open.planner;
   // Modular layout: the "Wear" advice shows two lines until it is clicked.
   const [wearOpen, setWearOpen] = useState(false);
-  // Modular layout, large screens: the task editor docks beside the matrix as
-  // a panel instead of opening over the page. `taskSlot` is where it docks.
-  const isLarge = useIsLarge();
+  // Modular layout, large screens: the task editor opens as a drawer inside the
+  // matrix panel instead of over the page. `taskSlot` is that drawer.
+  const isLarge = useMinWidth(1024);
+  const fitsPlannerToo = useMinWidth(1280);
+  const fitsTodayToo = useMinWidth(1680);
   const [taskSlot, setTaskSlot] = useState<HTMLDivElement | null>(null);
   const taskDocked = modular && isLarge && taskSlot !== null;
   const dockTask = (node: ReactNode) => (taskDocked && taskSlot ? createPortal(node, taskSlot) : node);
@@ -4722,11 +4724,18 @@ export default function HomePage() {
       ][visibleQuadrants.length - 1];
   // A side panel's width beside the matrix; alone, a panel takes the row.
   const sidePanelCls = "lg:w-[300px] xl:w-[320px] 2xl:w-[360px] lg:shrink-0";
-  // Modular layout with a task open: three panes, as in a mail app. The matrix
-  // narrows to a list on the left, the task takes the wide middle, and the
-  // planner stays on the right.
+  // Modular layout with a task open: the matrix panel holds both, its quadrants
+  // as a list and the task in a drawer beside them.
   const taskOpen = taskDocked && isModalOpen;
-  const listPanelCls = "lg:w-[400px] xl:w-[460px] 2xl:w-[540px] lg:shrink-0";
+  // Hiding the matrix takes its drawer along, so the open task closes first.
+  const togglePanel = async (id: PanelId) => {
+    if (id === "matrix" && taskOpen) {
+      if (!panels.open.planner && !panels.open.today) return; // the last panel stays
+      if (!(await leaveDockedTask())) return;
+      closeModal();
+    }
+    panels.toggle(id);
+  };
 
   return (
     <div className={modular ? "min-h-screen lg:h-dvh lg:flex lg:flex-col lg:overflow-hidden" : "min-h-screen"} style={{ color: "var(--ink)" }}>
@@ -5703,12 +5712,13 @@ export default function HomePage() {
       </Dialog.Root>
 
       {/* Modular layout only: PanelRow and Panel render just their children on /dashboard. */}
-      <PanelRow modular={modular}>
+      <PanelRow modular={modular} order={panels.order} onMove={panels.move}>
       {!modular && todaySections}
-      <Panel modular={modular} open={panels.open.matrix} title="Priority Matrix" onHide={() => panels.toggle("matrix")} className={taskOpen ? listPanelCls : "lg:flex-1"}
+      <Panel id="matrix" modular={modular} open={panels.open.matrix} title="Priority Matrix" onHide={() => void togglePanel("matrix")} className="lg:flex-1"
+        drawer={{ open: taskOpen, slotRef: setTaskSlot }}
         actions={<QuadrantFilter items={MATRIX_ORDER.map((q) => ({ id: q, label: MATRIX_META[q].name, color: MATRIX_META[q].color }))}
           hidden={quadrantFilter.hidden} onToggle={quadrantFilter.toggle} />}>
-      {modular && greetingBlock}
+      {modular && !taskOpen && greetingBlock}
       {/* ===== Priority Matrix (hero) ===== */}
       <div className={modular ? "" : "mx-auto max-w-[1320px] px-5 md:px-10 pb-16"}>
         <div className={modular ? cn("flex flex-wrap items-baseline gap-3", searchQuery.trim() ? "mb-3" : "hidden") : "flex flex-wrap items-baseline gap-3 mt-2 mb-[18px]"}>
@@ -6023,11 +6033,10 @@ export default function HomePage() {
         )}
       </div>
       </Panel>
-      {/* Where the task editor docks: the wide middle pane. `contents`: empty, it takes no room in the row. */}
-      {modular && <div ref={setTaskSlot} className="contents" />}
       {modular && (
-        <Panel modular open={panels.open.planner} title="Planner" onHide={() => panels.toggle("planner")}
-          className={cn(panels.open.matrix || taskOpen ? sidePanelCls : "lg:flex-1", taskOpen && "max-[1279px]:hidden")} bodyClassName="lg:flex lg:flex-col">
+        // With a task open the matrix needs the room: the planner gives way on small laptops, Today on more.
+        <Panel id="planner" modular open={panels.open.planner && (!taskOpen || fitsPlannerToo)} title="Planner" onHide={() => void togglePanel("planner")}
+          className={panels.open.matrix ? sidePanelCls : "lg:flex-1"} bodyClassName="lg:flex lg:flex-col">
           {/* Task Planning's day grid, on the page: the same data and handlers as the drawer.
               It fills the panel, so the hours are the only thing here that scrolls. */}
           <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
@@ -6070,15 +6079,14 @@ export default function HomePage() {
         </Panel>
       )}
       {modular && (
-        // While a task is open, Today gives way on all but very wide screens (and the planner on small ones).
-        <Panel modular open={panels.open.today} title="Today" onHide={() => panels.toggle("today")}
-          className={cn(panels.open.matrix || panels.open.planner || taskOpen ? sidePanelCls : "lg:flex-1", taskOpen && "max-[2199px]:hidden")}>
+        <Panel id="today" modular open={panels.open.today && (!taskOpen || fitsTodayToo)} title="Today" onHide={() => void togglePanel("today")}
+          className={panels.open.matrix || panels.open.planner ? sidePanelCls : "lg:flex-1"}>
           {!panels.open.matrix && greetingBlock}
           {todaySections}
         </Panel>
       )}
       </PanelRow>
-      {modular && <PanelDock open={panels.open} onToggle={panels.toggle} />}
+      {modular && <PanelDock open={panels.open} order={panels.order} onToggle={(id) => void togglePanel(id)} />}
 
       {/* ===== Calm Editorial drawers ===== */}
       {(routineDrawerOpen || isGoalsExpanded || paymentsDrawerOpen || myndlistDrawerOpen) && (
@@ -7024,18 +7032,18 @@ export default function HomePage() {
       </button>
       )}
 
-      {/* Task editor: a pop-up, or (modular layout, large screens) a panel docked beside the matrix. */}
+      {/* Task editor: a pop-up, or (modular layout, large screens) a drawer inside the matrix panel. */}
       {isModalOpen && dockTask(
-        <div className={taskDocked ? "flex min-w-0 lg:min-h-0 lg:flex-1" : "fixed inset-0 flex items-center justify-center p-4 z-50"}
+        <div className={taskDocked ? "task-drawer flex flex-1 min-w-0 min-h-0" : "fixed inset-0 flex items-center justify-center p-4 z-50"}
           role={taskDocked ? "complementary" : undefined} aria-label={taskDocked ? "Task details" : undefined}
           style={taskDocked ? undefined : { background: "var(--overlay)" }}>
-          <div className={taskDocked ? "w-full flex flex-col rounded-2xl overflow-hidden [&_*]:[scrollbar-width:thin]" : "w-full max-w-[520px] max-h-[90vh] flex flex-col rounded-[18px] overflow-hidden"}
+          <div className={taskDocked ? "w-full flex flex-col [&_*]:[scrollbar-width:thin]" : "w-full max-w-[520px] max-h-[90vh] flex flex-col rounded-[18px] overflow-hidden"}
             style={taskDocked
-              ? { background: "var(--drawer)", border: "1px solid var(--drawer-bd)", color: "var(--ink)" }
+              ? { color: "var(--ink)" }
               : { background: "var(--drawer)", border: "1px solid var(--drawer-bd)", color: "var(--ink)", boxShadow: "0 30px 70px -30px rgba(70,55,30,0.5)" }}>
 
             {/* header */}
-            <div className="flex items-center justify-between shrink-0" style={{ padding: "15px 22px", borderBottom: "1px solid var(--line2)", background: "var(--form-bg)" }}>
+            <div className="flex items-center justify-between shrink-0" style={{ padding: taskDocked ? "11px 16px 11px 24px" : "15px 22px", borderBottom: "1px solid var(--line2)", background: taskDocked ? undefined : "var(--form-bg)" }}>
               <span className="text-[11px] tracking-[0.14em] uppercase" style={{ color: "var(--muted5)" }}>
                 {editingTask ? "Edit task" : "New task"}
                 {editingTask && (() => {
@@ -7092,7 +7100,7 @@ export default function HomePage() {
             </div>
 
             {/* body */}
-            <div className="flex-1 overflow-y-auto" style={{ padding: taskDocked ? "26px max(26px, calc((100% - 760px) / 2))" : "22px" }}>
+            <div className="flex-1 overflow-y-auto" style={{ padding: taskDocked ? "22px max(24px, calc(100% - 784px)) 22px 24px" : "22px" }}>
               <input
                 type="text"
                 autoFocus={!editingTask}
@@ -7107,7 +7115,7 @@ export default function HomePage() {
                 onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
                 placeholder="Add a description…"
                 rows={2}
-                className="w-full bg-transparent outline-none text-[14.5px] mt-2 resize-none placeholder:text-[color:var(--muted3)]"
+                className={cn("w-full bg-transparent outline-none text-[14.5px] mt-2 resize-none placeholder:text-[color:var(--muted3)]", taskDocked && "field-sizing-content min-h-11")}
                 style={{ color: "var(--ink3)" }}
               />
 
@@ -7617,7 +7625,7 @@ export default function HomePage() {
             </div>
 
             {/* footer */}
-            <div className="flex items-center justify-between gap-3 shrink-0" style={{ padding: taskDocked ? "13px max(26px, calc((100% - 760px) / 2))" : "13px 22px", borderTop: "1px solid var(--line2)", background: "var(--form-bg)" }}>
+            <div className="flex items-center justify-between gap-3 shrink-0" style={{ padding: taskDocked ? "12px 24px" : "13px 22px", borderTop: "1px solid var(--line2)", background: taskDocked ? undefined : "var(--form-bg)" }}>
               {editingTask ? (
                 <div className="flex items-center gap-4">
                   <button onClick={() => void (async () => {
