@@ -13,8 +13,8 @@ export type PanelId = "planner" | "matrix" | "today";
 
 // Left to right, in the row and in the dock.
 const PANELS: { id: PanelId; label: string; icon: typeof X }[] = [
-  { id: "planner", label: "Planner", icon: CalendarClock },
   { id: "matrix", label: "Matrix", icon: LayoutGrid },
+  { id: "planner", label: "Planner", icon: CalendarClock },
   { id: "today", label: "Today", icon: Sun },
 ];
 
