@@ -27,9 +27,9 @@ export type PanelId = "planner" | "matrix" | "today";
 
 // Left to right, in the row and in the dock, until the person drags them around.
 const PANELS: { id: PanelId; label: string; icon: typeof X }[] = [
+  { id: "today", label: "Today", icon: Sun },
   { id: "matrix", label: "Matrix", icon: LayoutGrid },
   { id: "planner", label: "Planner", icon: CalendarClock },
-  { id: "today", label: "Today", icon: Sun },
 ];
 
 const ALL_OPEN: Record<PanelId, boolean> = { planner: true, matrix: true, today: true };

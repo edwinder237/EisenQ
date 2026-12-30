@@ -540,7 +540,7 @@ export default function HomePage() {
   // matrix panel instead of over the page. `taskSlot` is that drawer.
   const isLarge = useMinWidth(1024);
   const fitsPlannerToo = useMinWidth(1280);
-  const fitsTodayToo = useMinWidth(1680);
+  const fitsTodayToo = useMinWidth(1440);
   const [taskSlot, setTaskSlot] = useState<HTMLDivElement | null>(null);
   const taskDocked = modular && isLarge && taskSlot !== null;
   const dockTask = (node: ReactNode) => (taskDocked && taskSlot ? createPortal(node, taskSlot) : node);
@@ -7627,7 +7627,7 @@ export default function HomePage() {
             {/* footer */}
             <div className="flex items-center justify-between gap-3 shrink-0" style={{ padding: taskDocked ? "12px 24px" : "13px 22px", borderTop: "1px solid var(--line2)", background: taskDocked ? undefined : "var(--form-bg)" }}>
               {editingTask ? (
-                <div className="flex items-center gap-4">
+                <div className={taskDocked ? "flex items-center gap-2" : "flex items-center gap-4"}>
                   <button onClick={() => void (async () => {
                       const subs = tasks.filter(t => t.parentTaskId === editingTask._id).length;
                       if (await confirm({
@@ -7641,7 +7641,7 @@ export default function HomePage() {
                   </button>
                   <button onClick={() => void handleCompleteFromEditor()}
                     disabled={!formData.title || (taskOperationLoading.updateTask ?? false)}
-                    className="inline-flex items-center gap-1.5 text-[13px] font-medium rounded-[10px] disabled:opacity-50"
+                    className={cn("inline-flex items-center gap-1.5 text-[13px] font-medium rounded-[10px] disabled:opacity-50", taskDocked && "whitespace-nowrap")}
                     style={{ padding: "8px 14px", border: "1px solid var(--field-bd)", color: "var(--ink2)" }}>
                     <CheckCircle2 className="w-[15px] h-[15px]" style={{ color: editingTask.status === "completed" ? "var(--muted3)" : "var(--accent)" }} />
                     {editingTask.status === "completed" ? "Reopen" : "Mark done"}
