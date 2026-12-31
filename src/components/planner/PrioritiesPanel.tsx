@@ -3,7 +3,7 @@
 import { useState, type DragEvent, type ReactNode, type Ref } from "react";
 import { CalendarPlus, Check, Target } from "lucide-react";
 import {
-  QUADRANTS, compareTasks, dueLabel, isDone, isLate, isLeftover, isListed, leftoverTitle, plannedLabel, plannedStart, shortMinutes,
+  QUADRANTS, compareTasks, dueLabel, isDone, isLate, isListed, isOverdue, plannedLabel, plannedStart, shortMinutes,
   type PlannerTask, type Quadrant,
 } from "~/lib/planner-view";
 import { CheckRow, Chevron, Grip, Menu, Panel, SERIF, mix, planTone, tone, type PanelPlace } from "~/components/planner/parts";
@@ -12,7 +12,7 @@ import type { PlannerGoal } from "~/components/planner/TaskDetails";
 /** Rows shown per quadrant while more than one is on. */
 const FEW = 4;
 
-export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown, openId, armedId, draggedId, drafts, wide, listHidden, details, onShown, onOpen, onPlan, onDragTask, onRelease, onMoveToToday, onPickDay, onEliminate, onAdd }: {
+export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown, openId, armedId, draggedId, drafts, wide, width, listHidden, details, onShown, onOpen, onPlan, onDragTask, onRelease, onMoveToToday, onPickDay, onEliminate, onAdd }: {
   panel: PanelPlace;
   box: Ref<HTMLElement>;
   tasks: PlannerTask[];
@@ -24,8 +24,10 @@ export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown,
   armedId: string | null;
   draggedId: string | null;
   drafts: Map<string, Date> | null;
-  /** The planner has taken the room (week or month): the quadrants fold into a menu. */
+  /** The planner has taken the room (week or month). */
   wide: boolean;
+  /** The panel's own width, in px. */
+  width: number;
   /** The open task takes the list's place. */
   listHidden: boolean;
   details: ReactNode;
@@ -43,14 +45,14 @@ export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown,
   const [leftOpen, setLeftOpen] = useState(false);
 
   const listed = tasks.filter((t) => isListed(t, now)).sort(compareTasks);
-  // A drafted leftover is on the calendar already, waiting to be kept.
-  const left = listed.filter((t) => isLeftover(t, now) && !drafts?.has(t._id));
-  const rest = listed.filter((t) => !isLeftover(t, now) || drafts?.has(t._id));
+  // A drafted one is on the calendar already, waiting to be kept.
+  const left = listed.filter((t) => isOverdue(t, now) && !drafts?.has(t._id));
+  const rest = listed.filter((t) => !isOverdue(t, now) || drafts?.has(t._id));
   const inQuadrant = (q: Quadrant) => rest.filter((t) => t.quadrant === q);
   const openIn = (q: Quadrant) => inQuadrant(q).filter((t) => !isDone(t));
   const single = shown.length === 1;
   const roomy = single && !openId && !wide;
-  const tight = wide || !!openId;
+  const tight = !!openId || width < 480;
   // The one row that says what to do next: the first task of the first quadrant shown, once nothing is left over.
   const lead = left.length ? undefined : QUADRANTS.filter((q) => shown.includes(q.id)).map((q) => openIn(q.id)[0]).find(Boolean);
 
@@ -61,13 +63,14 @@ export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown,
   const all = shown.length === QUADRANTS.length;
   const showAll = () => onShown(all ? ["important-not-urgent"] : QUADRANTS.map((q) => q.id));
 
-  const controls = wide ? (
+  const controls = (
     <Menu open={menu} onClose={() => setMenu(false)} label="Quadrants shown" width={264} align="right"
       trigger={
         <button aria-haspopup="true" aria-expanded={menu} aria-label={`Quadrants, ${shown.length} of 4 shown`} onClick={() => setMenu(!menu)}
           className="flex items-center gap-[9px] h-11 pl-3.5 pr-3 rounded-[11px] text-[15px] font-medium whitespace-nowrap" style={{ background: "var(--chip)" }}>
           {QUADRANTS.filter((q) => shown.includes(q.id)).map((q) => <span key={q.id} aria-hidden className="w-[9px] h-[9px] rounded-full" style={{ background: q.color }} />)}
           {all ? "All" : single ? QUADRANTS.find((q) => q.id === shown[0])!.name : `${shown.length} quadrants`}
+          <span aria-hidden className="font-normal" style={{ color: "var(--muted)" }}>{shown.reduce((n, q) => n + openIn(q).length, 0)}</span>
           <Chevron />
         </button>
       }>
@@ -76,20 +79,6 @@ export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown,
         <button onClick={showAll} className="h-11 px-2 text-[14.5px]" style={{ color: "var(--accent)" }}>{all ? "Only Schedule" : "Show all"}</button>
       </div>
     </Menu>
-  ) : (
-    <div role="group" aria-label="Quadrants shown" className="flex flex-wrap gap-1.5">
-      <button aria-pressed={all} onClick={showAll} className="h-9 px-3.5 rounded-full text-[14px]" style={all ? { background: "var(--chip)" } : { color: "var(--muted)" }}>All</button>
-      {QUADRANTS.map((q) => {
-        const on = shown.includes(q.id);
-        return (
-          <button key={q.id} aria-pressed={on} onClick={() => toggle(q.id)} className="flex items-center gap-[7px] h-9 px-[13px] rounded-full text-[14px] whitespace-nowrap"
-            style={on ? { background: "var(--chip)" } : { color: "var(--muted)" }}>
-            <span className="w-2 h-2 rounded-full" style={{ border: `1.5px solid ${q.color}`, background: on ? q.color : "transparent" }} />
-            {q.name} <span style={{ color: "var(--muted)" }}>{openIn(q.id).length}</span>
-          </button>
-        );
-      })}
-    </div>
   );
 
   const row = (t: PlannerTask, first: boolean) => {
@@ -143,11 +132,11 @@ export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown,
         {!listHidden && (
           <div className="pv-scroll flex flex-col gap-3.5 min-w-0 p-3.5 overflow-y-auto" style={{ flex: openId ? "0 1 440px" : "1 1 100%", borderRight: openId ? "1px solid var(--edge)" : undefined }}>
             {left.length > 0 && (
-              <section aria-label={leftoverTitle(left, now)} className="mb-1.5 rounded-[13px]" style={{ border: "1px solid var(--task-bd)", background: "var(--task)" }}>
+              <section aria-label={`${left.length} overdue`} className="mb-1.5 rounded-[13px]" style={{ border: "1px solid var(--task-bd)", background: "var(--task)" }}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-h-[76px] pl-3 pr-2.5 py-2.5">
                   <button onClick={() => setLeftOpen(!leftOpen)} aria-expanded={leftOpen} className="flex-1 min-w-[200px] text-left">
                     <span className="flex items-center gap-2">
-                      <span className="inline-flex items-center h-7 px-3 rounded-full text-[15px] font-semibold whitespace-nowrap" style={{ background: "#dc2626", color: "#fff" }}>{leftoverTitle(left, now)}</span>
+                      <span className="inline-flex items-center h-7 px-3 rounded-full text-[15px] font-semibold whitespace-nowrap" style={{ background: "#dc2626", color: "#fff" }}>{`${left.length} overdue`}</span>
                       <Chevron up={leftOpen} color="var(--muted)" />
                     </span>
                     {!leftOpen && <span className="block mt-[5px] pl-0.5 text-[14px] truncate" style={{ color: "var(--muted)" }}>{left.map((t) => t.title).join(", ")}</span>}
@@ -162,9 +151,9 @@ export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown,
                         <div key={t._id} draggable onDragStart={(e) => onDragTask(t._id, e)} onDragEnd={onRelease} className="flex flex-wrap items-center min-h-10 cursor-grab"
                           style={{ borderTop: "1px solid var(--line)", opacity: draggedId === t._id ? 0.45 : 1 }}>
                           <Grip />
-                          <button onClick={() => onOpen(t._id)} className="flex flex-1 items-center gap-2.5 min-w-[120px] h-10 pl-3 text-[15.5px] text-left">
-                            <span className="min-w-0 truncate">{t.title}</span>
-                            {!tight && <span className="text-[14px] whitespace-nowrap max-sm:hidden" style={{ color: "var(--muted)" }}>{QUADRANTS.find((q) => q.id === t.quadrant)!.name}</span>}
+                          <button onClick={() => onOpen(t._id)} className="flex flex-1 items-center gap-2.5 min-w-[120px] min-h-10 py-1.5 pl-3 text-[15.5px] leading-[1.35] text-left">
+                            <span className="min-w-0 break-words">{t.title}</span>
+                            {!tight && width >= 640 && <span className="text-[14px] whitespace-nowrap" style={{ color: isLate(t, now) ? "var(--late)" : "var(--muted)" }}>{isLate(t, now) ? dueLabel(t, now) : QUADRANTS.find((q) => q.id === t.quadrant)!.name}</span>}
                           </button>
                           {!tight && <button onClick={() => onMoveToToday([t])} aria-label={`Move to today: ${t.title}`} className={`${smallButton} font-semibold`} style={{ color: "var(--accent)" }}>Today</button>}
                           <button onClick={() => (picking ? onRelease() : onPickDay(t._id))} aria-label={`Pick a day: ${t.title}`} className={smallButton} style={picking ? { background: "var(--go)", color: "var(--go-fg)" } : { color: "var(--ink2)" }}>Pick a day</button>

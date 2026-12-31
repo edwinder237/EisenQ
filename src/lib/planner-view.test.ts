@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  bestSlot, columns, compareTasks, draftPlan, dueLabel, eventSpan, freeSlots, isLate, isLeftover, isListed, leftoverTitle,
+  bestSlot, columns, compareTasks, draftPlan, dueLabel, eventSpan, freeSlots, isLate, isLeftover, isListed, isOverdue,
   linesOf, monthGrid, planPatch, plannedLabel, plannedStart, restorePatch, shortMinutes, slotReason, unplanPatch, weekOf,
   type Busy, type PlannerTask,
 } from "~/lib/planner-view";
@@ -94,8 +94,13 @@ describe("lists", () => {
     expect(isLeftover(y, now)).toBe(true);
     expect(isLeftover(task({ plannedAt: "2026-12-23T08:00:00Z" }), now)).toBe(false);
     expect(isLeftover({ ...y, status: "completed" }, now)).toBe(false);
-    expect(leftoverTitle([y], now)).toBe("1 left from yesterday");
-    expect(leftoverTitle([y, older], now)).toBe("2 left from earlier");
+    expect(isOverdue(y, now)).toBe(true);
+    // Past its due date with no time yet: overdue. Once it has a time ahead, it isn't.
+    expect(isOverdue(task({ dueDate: "2026-12-21T14:00:00Z" }), now)).toBe(true);
+    expect(isOverdue(task({ dueDate: "2026-12-21T14:00:00Z", plannedAt: "2026-12-24T15:00:00Z" }), now)).toBe(false);
+    expect(isOverdue(task({ dueDate: "2026-12-24T14:00:00Z" }), now)).toBe(false);
+    expect(isOverdue(task({ dueDate: "2026-12-21T14:00:00Z", quadrant: "not-urgent-not-important" }), now)).toBe(false);
+    expect(isOverdue(older, now)).toBe(true);
   });
 });
 

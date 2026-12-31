@@ -30,6 +30,7 @@ export function TodayPanel({ panel, routine, missed, payments, onManageRoutine }
   );
   return (
     <Panel id="today" title="Today" {...panel}>
+      <div className="pv-today">
       <div className="px-5 pt-[18px] pb-3.5">
         <div className="flex items-baseline justify-between">
           <h3 className="text-[20px]" style={SERIF}>Today&apos;s routine</h3>
@@ -83,6 +84,7 @@ export function TodayPanel({ panel, routine, missed, payments, onManageRoutine }
           <span className="block mt-1.5 text-[13.5px]" style={{ color: "var(--muted)" }}>Income {payments.summary.income} · Day ends <span style={{ color: payments.summary.good ? undefined : "var(--late)" }}>{payments.summary.dayEnds}</span></span>
         </button>
       )}
+      </div>
     </Panel>
   );
 }
