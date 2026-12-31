@@ -3,7 +3,7 @@
 // MongoDB's meaning: { field: null } matches null or missing, dot paths,
 // $ne / $in / $nin / $exists / $gt(e) / $lt(e) / $or / $and (ObjectIds compare
 // in creation order, as MongoDB's do), sort and limit, distinct, and the
-// updates $set / $unset / $setOnInsert / $inc with upsert. Projections are
+// updates $set / $unset / $setOnInsert / $inc / $push (one value) with upsert. Projections are
 // ignored. A unique index made by createIndex refuses a duplicate with
 // MongoDB's error code, 11000.
 //
@@ -162,6 +162,7 @@ function applyUpdate(doc: Doc, update: Update, inserting: boolean) {
           path,
           ((getPath(doc, path) as number | undefined) ?? 0) + (value as number),
         );
+      else if (op === "$push") setPath(doc, path, [...((getPath(doc, path) as unknown[] | undefined) ?? []), value]);
       else throw new Error(`fake-db: update ${op} isn't supported`);
     }
   }

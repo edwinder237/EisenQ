@@ -3,15 +3,26 @@ import { sessionUserId } from "~/server/session";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { tasksCollection } from "~/server/db";
+import type { TaskChecklist } from "~/server/db/schema";
 import { loadMyndlistCredentials, copyChecklistFromMyndlist } from "~/server/myndlist";
 
-// POST /api/tasks/[taskId]/checklists — attach a Myndlist checklist to a task.
+// POST /api/tasks/[taskId]/checklists — attach a Myndlist checklist to a task,
+// or start a list of the task's own steps, which needs no Myndlist.
 //
 // Attaching DEEP-COPIES the template's steps onto the task document. After that
 // the two are independent: editing the template does not rewrite instances that
 // already ran, and ticking an instance never touches the template.
 
-const attachSchema = z.object({ sourceId: z.string().min(1).max(200) });
+// The browser names the ids of its own steps, so a step can be ticked before
+// this answers. They are only ever unique within the task.
+const attachSchema = z.union([
+  z.object({ sourceId: z.string().min(1).max(200) }),
+  z.object({
+    id: z.string().uuid(),
+    name: z.string().trim().min(1).max(200),
+    steps: z.array(z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(5000) })).min(1).max(200),
+  }),
+]);
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ taskId: string }> }) {
   try {
@@ -34,6 +45,24 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const task = await tasksCollection.findOne({ _id: new ObjectId(taskId), userId });
     if (!task) return NextResponse.json({ error: "Task not found" }, { status: 404 });
+
+    if ("steps" in parsed.data) {
+      const { id, name, steps } = parsed.data;
+      const own: TaskChecklist = {
+        id,
+        sourceId: null,
+        name,
+        blockCompletion: false,
+        order: (task.checklists ?? []).length,
+        steps: steps.map((s, order) => ({ id: s.id, text: s.text, order, done: false })),
+        attachedAt: new Date(),
+      };
+      await tasksCollection.updateOne(
+        { _id: new ObjectId(taskId), userId },
+        { $push: { checklists: own }, $set: { updatedAt: new Date() } }
+      );
+      return NextResponse.json({ checklist: own }, { status: 201 });
+    }
 
     const creds = await loadMyndlistCredentials(userId);
     if (!creds.apiUrl || !creds.apiKey) {

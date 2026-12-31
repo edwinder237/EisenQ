@@ -57,6 +57,8 @@ export interface Task {
   priority: TaskPriority;
   status: TaskStatus;
   dueDate?: Date;
+  dueHasTime?: boolean;     // Set by the planner view, where a due date is a deadline and never a plan: true when its time was chosen. Unset when the dashboard set the date
+  plannedAt?: Date;         // When the person means to do it (the planner view). The deadline stays in dueDate
   duration?: number;
   completedAt?: Date;
   createdAt: Date;

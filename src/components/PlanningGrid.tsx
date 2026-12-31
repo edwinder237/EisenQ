@@ -41,11 +41,6 @@ interface Props<T extends PlanTask> {
   onSchedule: (task: T, start: Date, duration: number) => void | Promise<void>;
   onOpenTask: (task: T) => void;
   onCreateAt: (start: Date) => void;
-  /**
-   * Fill the height of a flex column the grid sits in (the modular layout's
-   * Planner panel) instead of sizing itself to the window, as the drawer needs.
-   */
-  fill?: boolean;
 }
 
 const HOUR_PX = 48;
@@ -133,7 +128,6 @@ export function PlanningGrid<T extends PlanTask>({
   onSchedule,
   onOpenTask,
   onCreateAt,
-  fill = false,
 }: Props<T>) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const columnsRef = useRef<HTMLDivElement>(null);
@@ -334,7 +328,7 @@ export function PlanningGrid<T extends PlanTask>({
   const twoCols = days.length > 1;
 
   return (
-    <div className={cn("rounded-lg border border-[var(--drawer-bd)] overflow-hidden select-none", fill && "lg:flex lg:flex-col lg:flex-1 lg:min-h-0")}>
+    <div className="rounded-lg border border-[var(--drawer-bd)] overflow-hidden select-none">
       {/* Day headers */}
       <div className="flex border-b border-[var(--drawer-bd)] bg-[var(--drawer)]">
         <div style={{ width: GUTTER_PX }} className="shrink-0" />
@@ -367,8 +361,7 @@ export function PlanningGrid<T extends PlanTask>({
       )}
 
       {/* Time grid */}
-      <div ref={scrollRef} className={cn("relative overflow-y-auto", fill && "h-[60vh] lg:h-auto lg:flex-1 lg:min-h-0")}
-        style={fill ? { minHeight: 320 } : { height: "calc(100vh - 380px)", minHeight: 320 }}>
+      <div ref={scrollRef} className="relative overflow-y-auto" style={{ height: "calc(100vh - 380px)", minHeight: 320 }}>
         <div className="relative flex" style={{ height: 24 * HOUR_PX }}>
           {/* Hour gutter */}
           <div style={{ width: GUTTER_PX }} className="shrink-0 relative">
