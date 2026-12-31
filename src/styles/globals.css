@@ -413,30 +413,16 @@ body.paper {
     --pv-day: 384px;
   }
 }
-/* A tablet, or a small window: no room for three side by side. Priorities and
-   Planner share the row, and Today goes under them, laid out across. */
+/* A tablet, or a small window: slimmer, so all three still fit side by side on
+   an iPad held sideways. Upright, the Planner goes under the other two. */
 @media (min-width: 768px) and (max-width: 1279px) {
-  .pv-panels > [data-panel="today"] {
-    order: 9 !important;
-    flex: 1 1 100% !important;
+  .pv-panels {
+    --pv-today: 220px;
+    --pv-list: 330px;
   }
   /* Week and month take the whole row, above the list, so the change is in view. */
   .pv-wide > [data-panel="planner"] {
     order: -1 !important;
-  }
-  .pv-today {
-    display: flex;
-  }
-  .pv-today > * {
-    flex: 1 1 0;
-  }
-  .pv-today > * + * {
-    border-top: 0 !important;
-    border-left: 1px solid var(--line);
-  }
-  .pv-today > button {
-    display: flex;
-    flex-direction: column;
   }
 }
 @media (max-width: 767px) {
