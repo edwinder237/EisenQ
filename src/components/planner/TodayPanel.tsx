@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Pencil, X } from "lucide-react";
 import { Panel, SERIF, type PanelPlace } from "~/components/planner/parts";
 
 export interface RoutineRow { id: string; title: string; done: boolean; note?: string; late?: boolean; onToggle?: () => void }
@@ -32,8 +32,8 @@ export function TodayPanel({ panel, routine, missed, payments, onManageRoutine }
     <Panel id="today" title="Today" {...panel}>
       <div className="px-5 pt-[18px] pb-3.5">
         <div className="flex items-baseline justify-between">
-          <h3 className="text-[20px] whitespace-nowrap" style={SERIF}>Today&apos;s routine</h3>
-          <button onClick={onManageRoutine} className="py-1 text-[14px] whitespace-nowrap" style={{ color: "var(--accent)" }}>Manage ›</button>
+          <h3 className="text-[20px]" style={SERIF}>Routine</h3>
+          {routine.length > 0 && <span className="text-[13.5px] whitespace-nowrap" style={{ color: "var(--muted)" }}>{done} of {routine.length} done</span>}
         </div>
         {routine.length === 0 ? (
           <div className="mt-2 text-[14.5px]" style={{ color: "var(--muted)" }}>
@@ -42,10 +42,7 @@ export function TodayPanel({ panel, routine, missed, payments, onManageRoutine }
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-2.5 mt-3 mb-1.5">
-              <div className="flex-1 h-[5px] rounded-full overflow-hidden" style={{ background: "var(--line)" }}><div className="h-full rounded-full" style={{ width: `${(done / routine.length) * 100}%`, background: "var(--bar)" }} /></div>
-              <span className="text-[13px] whitespace-nowrap" style={{ color: "var(--muted)" }}>{done} of {routine.length} done</span>
-            </div>
+            <div className="h-[5px] mt-2.5 mb-2 rounded-full overflow-hidden" style={{ background: "var(--line)" }}><div className="h-full rounded-full" style={{ width: `${(done / routine.length) * 100}%`, background: "var(--bar)" }} /></div>
             {routine.map((r) => (
               <button key={r.id} role="checkbox" aria-checked={r.done} disabled={!r.onToggle} onClick={r.onToggle} className="flex items-start gap-[11px] w-full py-[7px] text-left">
                 <span className="pt-0.5">{tick(r.done)}</span>
@@ -54,6 +51,12 @@ export function TodayPanel({ panel, routine, missed, payments, onManageRoutine }
               </button>
             ))}
           </>
+        )}
+        {/* Seldom needed, so it comes after the list, in line with it. */}
+        {(routine.length > 0 || missed.length > 0) && (
+          <button onClick={onManageRoutine} className="flex items-center gap-[11px] h-11 -mb-1 text-[14px]" style={{ color: "var(--muted)" }}>
+            <span className="flex justify-center w-[18px]"><Pencil aria-hidden size={14} /></span>Edit routine
+          </button>
         )}
         {missed.length > 0 && (
           <div className="mt-2 pt-1.5" style={{ borderTop: "1px solid var(--line)" }}>
