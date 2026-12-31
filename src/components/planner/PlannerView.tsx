@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { startOfDay } from "date-fns";
-import { CalendarDays, LayoutGrid, Moon, Search, Sun, SunMedium, Target } from "lucide-react";
+import { CalendarDays, ChevronLeft, LayoutGrid, Moon, Search, Sun, SunMedium, Target } from "lucide-react";
 import {
   QUADRANTS, bestSlot, draftPlan, freeSlots, isDone, minutesOf, planPatch, plannedStart, restorePatch, unplanPatch, weekOf,
   type PlannerTask, type Quadrant,
@@ -79,14 +79,19 @@ export interface PlannerViewProps<T extends PlannerTask> {
   onTheme: () => void;
   onSearch: () => void;
   onAdd: (q: Quadrant) => void;
+  /** The year's road (/v2/goals), shown in place of the panels while it is open. */
+  goalsPage: ReactNode;
   onGoals: () => void;
+  onBackToDay: () => void;
+  /** The weekly and monthly goals' drawer. */
+  onWeekGoals: () => void;
   onRoutine: () => void;
   onAddCalendar: () => void;
   onToggleComplete: (task: T) => Promise<void> | void;
   onDelete: (task: T) => Promise<void> | void;
 }
 
-export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, line, goals, dark, bell, account, routine, missed, payments, feeds, socle, saved, request, onTheme, onSearch, onAdd, onGoals, onRoutine, onAddCalendar, onToggleComplete, onDelete }: PlannerViewProps<T>) {
+export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, line, goals, dark, bell, account, routine, missed, payments, feeds, socle, saved, request, goalsPage, onTheme, onSearch, onAdd, onGoals, onBackToDay, onWeekGoals, onRoutine, onAddCalendar, onToggleComplete, onDelete }: PlannerViewProps<T>) {
   const confirm = useConfirm();
   const router = useRouter();
   const writes = usePlannerWrites(tasks, setTasks);
@@ -339,21 +344,25 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
         <div className="flex-[1_1_300px] min-w-0">
           <div className="flex items-baseline gap-3.5">
             <h1 className="text-[30px] leading-[1.15]" style={SERIF}>EisenQ</h1>
-            <Link href="/dashboard" onClick={(e) => { if (unsaved) { e.preventDefault(); leaveTask(() => router.push("/dashboard")); } }}
-              className="text-[14px] whitespace-nowrap hover:underline" style={{ color: "var(--accent)" }}>‹ Dashboard</Link>
+            {!goalsPage && <Link href="/dashboard" onClick={(e) => { if (unsaved) { e.preventDefault(); leaveTask(() => router.push("/dashboard")); } }}
+              className="text-[14px] whitespace-nowrap hover:underline" style={{ color: "var(--accent)" }}>‹ Dashboard</Link>}
           </div>
           <p className="mt-1 text-[15px]" style={{ color: "var(--muted)" }}>{line}</p>
-          <Menu open={goalsOpen} onClose={closeGoals} label="My goals" width={400} className="w-fit max-w-full mt-0.5 -ml-2"
+          {goalsPage ? (
+            <button onClick={onBackToDay} className="pv-row flex items-center gap-[7px] h-8 mt-0.5 -ml-1.5 pl-1 pr-2.5 rounded-[10px] text-[15.5px] font-semibold">
+              <ChevronLeft aria-hidden size={18} strokeWidth={2.2} color="var(--accent)" />Back to your day
+            </button>
+          ) : <Menu open={goalsOpen} onClose={closeGoals} label="My goals" width={400} className="w-fit max-w-full mt-0.5 -ml-2"
             trigger={
-              <button aria-haspopup="true" aria-expanded={goalsOpen} onClick={() => (goals.length ? setGoalsOpen(!goalsOpen) : onGoals())}
+              <button aria-haspopup="true" aria-expanded={goalsOpen} onClick={() => setGoalsOpen(!goalsOpen)}
                 className="pv-row flex items-center gap-[9px] max-w-full h-8 pl-2 pr-2.5 rounded-[10px] text-[15.5px]" style={goalsOpen ? { background: mix("var(--ink)", 9) } : undefined}>
                 <Target aria-hidden size={19} strokeWidth={2.2} color="var(--accent)" className="shrink-0" />
                 {week ? <><span className="whitespace-nowrap" style={{ color: "var(--muted)" }}>This week’s goal</span><span className="min-w-0 truncate font-semibold">{week.title}</span></>
-                  : <span style={{ color: "var(--muted)" }}>{goals.length ? "No goal for this week yet" : "Set a goal for this week"}</span>}
-                {goals.length > 0 && <Chevron size={15} up={goalsOpen} color="var(--muted)" />}
+                  : <span style={{ color: "var(--muted)" }}>No goal for this week yet</span>}
+                <Chevron size={15} up={goalsOpen} color="var(--muted)" />
               </button>
             }>
-            {goals.map((g) => (
+            {goals.filter((g) => !g.notNow).map((g) => (
               <div key={g.id} className="flex gap-3.5 px-3 py-[9px]">
                 <span className="w-[46px] shrink-0 pt-px text-[14px]" style={{ color: "var(--accent)" }}>{g.when.replace(/^This (\w)/, (_, c: string) => c.toUpperCase())}</span>
                 <div className="flex-1 min-w-0">
@@ -367,8 +376,11 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
                 </div>
               </div>
             ))}
-            <button onClick={() => { setGoalsOpen(false); onGoals(); }} className="h-11 px-3 text-[14px]" style={{ color: "var(--accent)" }}>Manage goals ›</button>
-          </Menu>
+            <div className="flex justify-between">
+              <button onClick={() => { setGoalsOpen(false); leaveTask(onGoals); }} className="h-11 px-3 text-[14px] font-semibold" style={{ color: "var(--accent)" }}>Manage goals ›</button>
+              <button onClick={() => { setGoalsOpen(false); onWeekGoals(); }} className="h-11 px-3 text-[14px]" style={{ color: "var(--ink2)" }}>{week ? "Week and month" : "Set this week’s goal"}</button>
+            </div>
+          </Menu>}
         </div>
         <button onClick={onSearch} className="searchbar flex items-center gap-[9px] h-11 px-4 rounded-[11px] text-left text-[14px] max-sm:order-last max-sm:w-full sm:flex-[0_1_300px] cursor-text"
           style={{ background: "var(--drawer)", border: "1px solid var(--field-bd)", color: "var(--muted)" }}>
@@ -381,7 +393,9 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
         <div className="flex items-center">{account}</div>
       </header>
 
-      <div className={`${wide ? "pv-wide " : ""}pv-panels flex flex-1 flex-wrap items-stretch gap-4 px-6 max-sm:px-3`}>
+      {goalsPage}
+
+      {!goalsPage && <div className={`${wide ? "pv-wide " : ""}pv-panels flex flex-1 flex-wrap items-stretch gap-4 px-6 max-sm:px-3`}>
         {has("priorities") && (
           <PrioritiesPanel
             panel={place("priorities", wide ? "1 1 400px" : "var(--pv-list-grow, 999) 1 var(--pv-list, 560px)")}
@@ -412,9 +426,9 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
           />
         )}
         {has("today") && <TodayPanel panel={place("today", `${wide ? "1" : "var(--pv-today-grow, 1)"} 1 var(--pv-today, 340px)`)} routine={routine} missed={missed} payments={payments} onManageRoutine={onRoutine} />}
-      </div>
+      </div>}
 
-      <div role="toolbar" aria-label="Panels" className="sticky bottom-[18px] max-sm:bottom-2.5 z-[6] self-center flex items-center gap-1 mt-4 p-1.5 rounded-[20px]"
+      {!goalsPage && <div role="toolbar" aria-label="Panels" className="sticky bottom-[18px] max-sm:bottom-2.5 z-[6] self-center flex items-center gap-1 mt-4 p-1.5 rounded-[20px]"
         style={{ background: mix("var(--bg)", 58), backdropFilter: "blur(20px) saturate(1.5)", WebkitBackdropFilter: "blur(20px) saturate(1.5)", border: `1px solid ${mix("var(--ink)", 16)}`, boxShadow: `0 16px 40px -12px rgba(0,0,0,0.55), inset 0 1px 0 ${mix("var(--ink)", 10)}` }}>
         <span className="pl-3.5 pr-3 text-[14px] max-sm:hidden" style={{ color: "var(--muted)" }}>Panels</span>
         {PANELS.map(({ id, label, Icon }) => (
@@ -422,7 +436,7 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
             <Icon aria-hidden size={18} strokeWidth={1.8} color={has(id) ? "var(--accent)" : "var(--muted)"} />{label}
           </button>
         ))}
-      </div>
+      </div>}
 
       {leaving && open && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">

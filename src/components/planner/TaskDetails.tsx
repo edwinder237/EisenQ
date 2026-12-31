@@ -8,7 +8,17 @@ import { DueDate } from "~/components/planner/DueDate";
 import { Steps, type SavedChecklists } from "~/components/planner/Steps";
 import type { PlannerWrites } from "~/components/planner/usePlannerWrites";
 
-export interface PlannerGoal { id: string; title: string; icon?: string; when: string; done: number; total: number }
+export interface PlannerGoal {
+  id: string;
+  title: string;
+  icon?: string;
+  /** "This week", "This year", "Q2", "Q1 2027". */
+  when: string;
+  done: number;
+  total: number;
+  /** Another quarter's or year's: tasks can still link to it, but it isn't one to keep in view today. */
+  notNow?: boolean;
+}
 
 const CHIP = "flex items-center gap-2 h-[34px] px-[13px] rounded-full text-[13.5px] whitespace-nowrap";
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];

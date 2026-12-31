@@ -51,6 +51,9 @@ export function weekKeyFor(ymd: string): string {
 
 export const goalPeriodSchema = z.enum(["week", "month", "year", "custom"]);
 
+const quarterSchema = z.number().int().min(1).max(4);
+const QUARTER_HELP = "Only yearly goals have a quarter";
+
 export const createGoalSchema = z
   .object({
     title: z.string().min(1, "Title is required").max(200, "Title too long"),
@@ -61,6 +64,7 @@ export const createGoalSchema = z
     startDate: z.string().regex(dateKeyRegex).optional(),
     endDate: z.string().regex(dateKeyRegex).optional(),
     parentGoalId: z.string().optional(),
+    quarter: quarterSchema.optional(),
   })
   .superRefine((data, ctx) => {
     if (!isValidKeyForType(data.periodType, data.periodKey)) {
@@ -72,6 +76,9 @@ export const createGoalSchema = z
       } else if (data.endDate < data.startDate) {
         ctx.addIssue({ code: "custom", path: ["endDate"], message: "End date must be on or after the start date" });
       }
+    }
+    if (data.quarter !== undefined && data.periodType !== "year") {
+      ctx.addIssue({ code: "custom", path: ["quarter"], message: QUARTER_HELP });
     }
     if (data.parentGoalId !== undefined && expectedParentType(data.periodType) === null) {
       ctx.addIssue({
@@ -94,6 +101,7 @@ export const updateGoalSchema = z.object({
   startDate: z.string().regex(dateKeyRegex).optional(),
   endDate: z.string().regex(dateKeyRegex).optional(),
   parentGoalId: z.string().nullable().optional(),
+  quarter: quarterSchema.nullable().optional(),
 });
 
 export type CreateGoalInput = z.infer<typeof createGoalSchema>;
@@ -147,6 +155,7 @@ export async function createGoal(userId: string, body: CreateGoalInput): Promise
     startDate: body.periodType === "custom" ? body.startDate : undefined,
     endDate: body.periodType === "custom" ? body.endDate : undefined,
     status: "active",
+    quarter: body.quarter,
     parentGoalId,
     userId,
     createdAt: now,
@@ -163,7 +172,7 @@ export async function createGoal(userId: string, body: CreateGoalInput): Promise
 export async function updateGoal(userId: string, id: string, input: UpdateGoalInput): Promise<Goal> {
   if (!ObjectId.isValid(id)) throw new TaskServiceError("Invalid goal ID format");
   const oid = new ObjectId(id);
-  const { note, icon, parentGoalId, periodType, periodKey, startDate, endDate, ...rest } = input;
+  const { note, icon, parentGoalId, periodType, periodKey, startDate, endDate, quarter, ...rest } = input;
 
   // Drop keys passed as undefined: the driver would store them as null and
   // wipe the field. Absent means "leave it alone", whoever the caller is.
@@ -198,6 +207,19 @@ export async function updateGoal(userId: string, id: string, input: UpdateGoalIn
       unset.endDate = "";
     }
     unset.parentGoalId = "";
+  }
+
+  // A quarter is a yearly goal's: it goes when the goal moves to another kind of period.
+  if (quarter === null || (isMoving && (periodType !== "year" || quarter === undefined))) {
+    if (quarter != null) throw new TaskServiceError(QUARTER_HELP);
+    unset.quarter = "";
+  } else if (quarter !== undefined) {
+    if (!isMoving) {
+      const goal = await goalsCollection.findOne({ _id: oid, userId });
+      if (!goal) throw new TaskServiceError("Goal not found", 404);
+      if (goal.periodType !== "year") throw new TaskServiceError(QUARTER_HELP);
+    }
+    set.quarter = quarter;
   }
 
   // Custom-goal date range edits (not a period move); keep periodKey pinned to the start date.

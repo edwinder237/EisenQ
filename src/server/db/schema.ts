@@ -114,6 +114,7 @@ export interface Goal {
   periodKey: string;        // week: Sunday start "YYYY-MM-DD"; month: "YYYY-MM"; year: "YYYY"; custom: start date "YYYY-MM-DD"
   startDate?: string;       // custom only, "YYYY-MM-DD"
   endDate?: string;         // custom only, "YYYY-MM-DD"
+  quarter?: number;         // year only, 1..4: its stop on the goals page (/v2/goals); unset = "Later"
   status: GoalStatus;
   pinned?: boolean;         // starred to appear in the masthead "In focus" stack
   parentGoalId?: ObjectId;  // link up one level: week → month, month → year
@@ -184,6 +185,7 @@ export interface UserSettings {
   geminiApiKeyEnc?: string;  // AES-256-GCM encrypted Gemini API key
   icalUrlsEnc?: string;      // AES-256-GCM encrypted JSON array of iCal URLs
   autoArchiveCompleted?: boolean; // Archive a task as soon as it is completed
+  yearFocus?: string;        // One line in the person's words, under the title of the goals page
   financeApiUrlEnc?: string; // AES-256-GCM encrypted CashFold API URL
   financeApiKeyEnc?: string; // AES-256-GCM encrypted CashFold API key
   financeUserIdEnc?: string; // AES-256-GCM encrypted CashFold user id (sent as ?userId=)

@@ -130,3 +130,16 @@ describe("PUT /api/settings", () => {
     expect(JSON.parse(decrypt((await saved()).icalUrlsEnc!))).toEqual([FEED_A, FEED_B, FEED_C]);
   });
 });
+
+describe("the line to keep in mind on the goals page", () => {
+  it("is saved trimmed, sent back, cleared when emptied, and kept short", async () => {
+    expect((await put({ yearFocus: "  Made-up line  " })).status).toBe(200);
+    expect((await json<Answer>(await get())).yearFocus).toBe("Made-up line");
+    await put({ autoArchiveCompleted: true });
+    expect((await saved()).yearFocus).toBe("Made-up line");
+    await put({ yearFocus: " " });
+    expect((await saved()).yearFocus).toBeUndefined();
+    expect((await json<Answer>(await get())).yearFocus).toBe("");
+    expect((await put({ yearFocus: "x".repeat(121) })).status).toBe(400);
+  });
+});
