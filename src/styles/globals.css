@@ -344,6 +344,21 @@ body.paper {
   --btn: #2c2419;
   --muted: #6f6450;
   --accent: #6b5836;
+  /* The goals page's landscape, back to front, and its road. */
+  --sun: #d8b87a;
+  --ring: #ddd2bf;
+  --h1: #ece1cf;
+  --h1e: #ddd2bf;
+  --h2: #e8dece;
+  --h2e: #cdbfa5;
+  --h3: #ddd2bf;
+  --h3e: #b5a583;
+  --h4: #cdbfa5;
+  --h4e: #b5a583;
+  --tree: #a08a62;
+  --tree2: #7f6a45;
+  --road: #fffdf8;
+  --roade: #7f6a45;
 }
 .dark .planner-view {
   --edge: #5a5342;
@@ -357,6 +372,20 @@ body.paper {
   --muted: #b0a68e;
   --line: #36301f;
   --accent: #c9a86a;
+  --sun: #8a6d3f;
+  --ring: #4a4433;
+  --h1: #29251b;
+  --h1e: #4a4433;
+  --h2: #201d15;
+  --h2e: #3d3726;
+  --h3: #1d1a13;
+  --h3e: #5a5342;
+  --h4: #15130d;
+  --h4e: #36301f;
+  --tree: #36301f;
+  --tree2: #29251b;
+  --road: #36301f;
+  --roade: #8a6d3f;
 }
 .planner-view button:not(:disabled) {
   cursor: pointer;
@@ -367,6 +396,29 @@ body.paper {
 }
 .pv-row:hover {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.pv-lift:hover {
+  filter: brightness(1.06);
+}
+/* The goals page: you and the road behind you move together. */
+.pv-dot {
+  transition: transform 0.15s;
+}
+.pv-stop:hover .pv-dot {
+  transform: scale(1.08);
+}
+.pv-walk,
+.pv-me,
+.pv-year {
+  transition: all 0.6s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pv-dot,
+  .pv-walk,
+  .pv-me,
+  .pv-year {
+    transition: none;
+  }
 }
 .pv-scroll {
   scrollbar-width: thin;

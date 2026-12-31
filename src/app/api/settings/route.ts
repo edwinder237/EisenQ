@@ -22,6 +22,7 @@ const updateSettingsSchema = z.object({
     .refine((f) => new Set(f.keep).size + f.add.length <= MAX_FEEDS, `At most ${MAX_FEEDS} calendar feeds`)
     .optional(),
   autoArchiveCompleted: z.boolean().optional(),
+  yearFocus: z.string().max(120).optional(),
   financeApiUrl: z.string().max(500).optional(),
   financeApiKey: z.string().max(200).optional(),
   financeUserId: z.string().max(200).optional(),
@@ -71,6 +72,7 @@ export async function GET() {
         financeUserId: plain(doc?.financeUserIdEnc),
         myndlistApiUrl: plain(doc?.myndlistApiUrlEnc),
         autoArchiveCompleted: doc?.autoArchiveCompleted ?? false,
+        yearFocus: doc?.yearFocus ?? "",
         // The AI connectors tab shows the address to paste into an AI app.
         mcpConnectorUrl: mcpResourceUrl(),
         // Availability's beta: whether this account is offered it (one is),
@@ -102,7 +104,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const { geminiApiKey, icalFeeds, autoArchiveCompleted, financeApiUrl, financeApiKey, financeUserId, myndlistApiUrl, myndlistApiKey, anthropicApiKey, mcp } = parsed.data;
+    const { geminiApiKey, icalFeeds, autoArchiveCompleted, yearFocus, financeApiUrl, financeApiKey, financeUserId, myndlistApiUrl, myndlistApiKey, anthropicApiKey, mcp } = parsed.data;
 
     const set: Record<string, unknown> = { updatedAt: new Date() };
     const unset: Record<string, ""> = {};
@@ -120,6 +122,10 @@ export async function PUT(request: NextRequest) {
     }
     if (autoArchiveCompleted !== undefined) {
       set.autoArchiveCompleted = autoArchiveCompleted;
+    }
+    if (yearFocus !== undefined) {
+      if (yearFocus.trim()) set.yearFocus = yearFocus.trim();
+      else unset.yearFocus = "";
     }
     if (financeApiUrl !== undefined) {
       if (financeApiUrl.trim()) set.financeApiUrlEnc = encrypt(financeApiUrl.trim());

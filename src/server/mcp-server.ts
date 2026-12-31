@@ -109,7 +109,7 @@ function taskView(t: Task, tz: string, goalTitles: Map<string, string>, now: Dat
 function goalPeriodLabel(g: Goal): string {
   if (g.periodType === "week") return `week of ${g.periodKey}`;
   if (g.periodType === "month") return `month ${g.periodKey}`;
-  if (g.periodType === "year") return `year ${g.periodKey}`;
+  if (g.periodType === "year") return `year ${g.periodKey}${g.quarter ? `, Q${g.quarter}` : ""}`;
   return `${g.startDate ?? g.periodKey} → ${g.endDate ?? "?"}`;
 }
 

@@ -104,6 +104,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import type { PlannerView as PlannerViewType } from "~/components/planner/PlannerView";
+import type { GoalsView as GoalsViewType } from "~/components/planner/GoalsView";
+import type { QuarterNumber } from "~/lib/year-goals";
+import { quarterOf } from "~/lib/year-goals";
 import type { SavedChecklists } from "~/components/planner/Steps";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -132,6 +135,7 @@ type CalendarView = "day" | "grid" | "week" | "month";
 
 // Loaded on /v2 only, and drawn in the browser: it is all about the hour it is there.
 const PlannerView = dynamic(() => import("~/components/planner/PlannerView").then((m) => m.PlannerView), { ssr: false }) as typeof PlannerViewType;
+const GoalsView = dynamic(() => import("~/components/planner/GoalsView").then((m) => m.GoalsView), { ssr: false }) as typeof GoalsViewType;
 
 interface Task {
   _id: string;
@@ -227,6 +231,7 @@ interface Goal {
   periodKey: string;
   startDate?: string;
   endDate?: string;
+  quarter?: number;
   status: GoalStatus;
   pinned?: boolean;
   parentGoalId?: string;
@@ -530,8 +535,13 @@ function SortableTaskRow({ id, disabled, children }: {
 export default function HomePage() {
   const confirm = useConfirm();
   const [tasks, setTasks] = useState<Task[]>([]);
-  // /v2 is this same page in the planner view: other panels, same data, drawers and dialogs.
-  const plannerView = usePathname() === "/v2";
+  // /v2 is this same page in the planner view: other panels, same data, drawers and
+  // dialogs. /v2/goals is the planner view with the year's goals in the panels' place.
+  const pathname = usePathname();
+  const goalsPage = pathname === "/v2/goals";
+  const plannerView = pathname === "/v2" || goalsPage;
+  // The address changes without leaving the page, so its data and what is open stay.
+  const goTo = (path: string) => { window.history.pushState(null, "", path); window.scrollTo(0, 0); };
   // A task the planner view should open, asked for from the search or the bell.
   const [plannerRequest, setPlannerRequest] = useState<{ id: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -796,6 +806,8 @@ export default function HomePage() {
   // Goals state
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalsLoading, setGoalsLoading] = useState(false);
+  const [goalsReady, setGoalsReady] = useState(false);
+  const [yearFocus, setYearFocus] = useState("");
   const [isGoalsExpanded, setIsGoalsExpanded] = useState(false);
   const [goalsPanelPeriodType, setGoalsPanelPeriodType] = useState<GoalPeriodType>("week");
   const [showUnfinishedGoals, setShowUnfinishedGoals] = useState(false);
@@ -1150,7 +1162,7 @@ export default function HomePage() {
       try {
         const res = await fetch("/api/settings");
         if (!res.ok) return;
-        const data = (await res.json()) as { geminiApiKey?: SecretStatus; icalFeeds?: SecretStatus[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: SecretStatus; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: SecretStatus; anthropicApiKey?: SecretStatus; mcp?: unknown; socle?: { offered?: boolean; connected?: boolean } };
+        const data = (await res.json()) as { yearFocus?: string; geminiApiKey?: SecretStatus; icalFeeds?: SecretStatus[]; autoArchiveCompleted?: boolean; financeApiUrl?: string; financeApiKey?: SecretStatus; financeUserId?: string; myndlistApiUrl?: string; myndlistApiKey?: SecretStatus; anthropicApiKey?: SecretStatus; mcp?: unknown; socle?: { offered?: boolean; connected?: boolean } };
         if (data.socle?.offered) {
           setSocleOffer({ offered: true, connected: data.socle.connected === true });
           // Back from a sign-in (Socle's own, or Google's for a calendar) with
@@ -1167,6 +1179,7 @@ export default function HomePage() {
           setMcpConfig(mcp);
           setDraftMcp(mcp);
         }
+        if (typeof data.yearFocus === "string") setYearFocus(data.yearFocus);
         if (data.anthropicApiKey) setAnthropicKey(data.anthropicApiKey);
         if (data.geminiApiKey) setGeminiKey(data.geminiApiKey);
         if (typeof data.autoArchiveCompleted === "boolean") {
@@ -2341,11 +2354,113 @@ export default function HomePage() {
       if (response.ok) {
         const data = await response.json() as Goal[];
         setGoals(data);
+        setGoalsReady(true);
       }
     } catch {
       // Silently fail
     }
   };
+
+  // ---- The goals page (/v2/goals) ----
+
+  const handleCreateYearGoal = async (title: string, year: number, quarter?: QuarterNumber): Promise<Goal | null> => {
+    try {
+      const response = await fetch("/api/goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, periodType: "year", periodKey: String(year), quarter }),
+      });
+      if (!response.ok) throw new Error();
+      const made = await response.json() as Goal;
+      setGoals(prev => [...prev, made]);
+      return made;
+    } catch {
+      toast.error("Couldn't add that goal");
+      return null;
+    }
+  };
+
+  const handlePatchGoal = async (id: string, patch: { title?: string; quarter?: QuarterNumber | null }) => {
+    setGoals(prev => prev.map(g => (g._id === id ? { ...g, ...patch, quarter: patch.quarter === undefined ? g.quarter : patch.quarter ?? undefined } : g)));
+    try {
+      const response = await fetch("/api/goals", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ _id: id, ...patch }) });
+      if (!response.ok) throw new Error();
+    } catch {
+      toast.error("Couldn't save that change");
+      void fetchGoals();
+    }
+  };
+
+  const handleAddGoalTask = async (title: string, goalId: string): Promise<boolean> => {
+    try {
+      const response = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, quadrant: "important-not-urgent", priority: "medium", goalId }),
+      });
+      if (!response.ok) throw new Error();
+      const made = await response.json() as Task;
+      setTasks(prev => [...prev, made]);
+      return true;
+    } catch {
+      toast.error("Couldn't add that task");
+      return false;
+    }
+  };
+
+  /** Unticks a finished task that was archived: it comes back to its quadrant, still to do. */
+  const handleReopenArchived = async (task: Task) => {
+    try {
+      const response = await fetch("/api/tasks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ _id: task._id, archived: false, status: "pending", completedAt: null }),
+      });
+      if (!response.ok) throw new Error();
+      const back = await response.json() as Task;
+      setArchivedTasks(prev => prev.filter(t => t._id !== task._id));
+      setTasks(prev => [...prev, { ...back, subtaskCount: task.subtaskCount, subtaskCompletedCount: task.subtaskCompletedCount }]);
+      playUncompleteSound();
+    } catch {
+      toast.error("Couldn't reopen that task");
+    }
+  };
+
+  const handleYearFocus = async (text: string) => {
+    const before = yearFocus;
+    setYearFocus(text);
+    try {
+      const response = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ yearFocus: text }) });
+      if (!response.ok) throw new Error();
+    } catch {
+      setYearFocus(before);
+      toast.error("Couldn't save that line");
+    }
+  };
+
+  // Finished tasks that were archived still count towards a goal.
+  useEffect(() => {
+    if (goalsPage) void fetchArchivedTasks();
+  }, [goalsPage]);
+  const goalTasks = useMemo(() => {
+    const open = new Set(tasks.map(t => t._id));
+    return [...tasks, ...archivedTasks.filter(t => t.goalId && t.status === "completed" && !open.has(t._id))];
+  }, [tasks, archivedTasks]);
+
+  // The goals a planner task can link to. This week's, month's and quarter's
+  // are the ones to keep in view; the rest of the year's and next year's aren't.
+  const plannerGoals = goals.flatMap(g => {
+    if (g.status !== "active") return [];
+    const year = Number(currentYearKey);
+    const q = g.quarter;
+    const [rank, when, notNow] =
+      g.periodType === "year" && g.periodKey === currentYearKey ? [q ?? 0, q ? `Q${q}` : "This year", !!q && q !== quarterOf(new Date())] as const
+        : g.periodType === "year" && g.periodKey === String(year + 1) ? [10 + (q ?? 9), `${q ? `Q${q} ` : ""}${year + 1}`, true] as const
+          : g.periodType === "month" && g.periodKey === currentMonthKey ? [6, "This month", false] as const
+            : g.periodType === "week" && g.periodKey === currentWeekKey ? [7, "This week", false] as const
+              : [-1, "", true] as const;
+    return rank < 0 ? [] : [{ rank, goal: { id: g._id, title: g.title, icon: g.icon, when, notNow, ...(goalTaskCounts.get(g._id) ?? { done: 0, total: 0 }) } }];
+  }).sort((a, b) => a.rank - b.rank).map(x => x.goal);
 
   const resetGoalForm = () => {
     setGoalFormData({ title: "", icon: "", note: "", parentGoalId: "", startDate: "", endDate: "" });
@@ -2952,6 +3067,7 @@ export default function HomePage() {
   // Archive a task: it leaves the matrix but is kept until deleted from settings.
   const handleArchiveTask = async (task: Task, opts?: { silent?: boolean }) => {
     setTasks(prev => prev.filter(t => t._id !== task._id));
+    setArchivedTasks(prev => [task, ...prev.filter(t => t._id !== task._id)]);
     try {
       const res = await fetch("/api/tasks", {
         method: "PUT",
@@ -3304,10 +3420,11 @@ export default function HomePage() {
         }));
 
         if (task.status === "completed") {
-          toast.success("Task marked as pending");
+          if (!goalsPage) toast.success("Task marked as pending");
           playUncompleteSound();
         } else {
-          toast.success(autoArchiveCompleted ? "Task completed — archived 🎉" : "Task completed! 🎉");
+          // On the goals page the tick, the bar and the road say it; a message would cover the panel's button.
+          if (!goalsPage) toast.success(autoArchiveCompleted ? "Task completed — archived 🎉" : "Task completed! 🎉");
           playCompletionSound();
           // With auto-archive on, a completed task leaves the board immediately
           // instead of sitting crossed off at the bottom.
@@ -3619,6 +3736,7 @@ export default function HomePage() {
   };
 
   const openTaskForEdit = async (task: Task) => {
+    if (goalsPage) goTo("/v2");
     if (plannerView) { setPlannerRequest({ id: task._id }); return; }
     setEditingTask(task);
     const taskDate = task.dueDate ? new Date(task.dueDate) : null;
@@ -4264,8 +4382,24 @@ export default function HomePage() {
           setTasks={setTasks}
           loading={isLoading}
           line={[`${greeting}${firstName ? `, ${firstName}` : ""}`, format(new Date(), "EEEE, MMMM d"), ...(weatherSummary ? [`${weatherSummary.temp}°`] : [])].join(" · ")}
-          goals={([["This year", currentYearGoals], ["This month", currentMonthGoals], ["This week", currentWeekGoals]] as const).flatMap(([when, list]) =>
-            list.filter(g => g.status === "active").map(g => ({ id: g._id, title: g.title, icon: g.icon, when, ...(goalTaskCounts.get(g._id) ?? { done: 0, total: 0 }) })))}
+          goals={plannerGoals}
+          goalsPage={goalsPage && (
+            <GoalsView
+              goals={goals}
+              tasks={goalTasks}
+              ready={goalsReady}
+              initial={(firstName ?? "")[0]?.toUpperCase() ?? ""}
+              focus={yearFocus}
+              onFocusLine={(text) => void handleYearFocus(text)}
+              onCreate={handleCreateYearGoal}
+              onChange={(id, patch) => void handlePatchGoal(id, patch)}
+              onAchieve={(goal) => void handleSetGoalStatus(goal, goal.status === "achieved" ? "active" : "achieved")}
+              onDelete={(id) => void handleDeleteGoal(id)}
+              onAddTask={handleAddGoalTask}
+              onToggleTask={(task) => void (tasks.some(t => t._id === task._id) ? handleToggleComplete(task) : handleReopenArchived(task))}
+              onOpenTask={(task) => void openTaskForEdit(task)}
+            />
+          )}
           dark={isDarkMode}
           bell={bell}
           account={
@@ -4315,7 +4449,9 @@ export default function HomePage() {
           onTheme={toggleTheme}
           onSearch={openSearch}
           onAdd={openModalForQuadrant}
-          onGoals={() => setIsGoalsExpanded(true)}
+          onGoals={() => goTo("/v2/goals")}
+          onBackToDay={() => goTo("/v2")}
+          onWeekGoals={() => setIsGoalsExpanded(true)}
           onRoutine={() => setRoutineDrawerOpen(true)}
           onAddCalendar={() => openSettings("integrations", "calendar")}
           onToggleComplete={handleToggleComplete}
