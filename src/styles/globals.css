@@ -417,8 +417,12 @@ body.paper {
    an iPad held sideways. Upright, the Planner goes under the other two. */
 @media (min-width: 768px) and (max-width: 1279px) {
   .pv-panels {
-    --pv-today: 220px;
-    --pv-list: 330px;
+    --pv-today: 240px;
+    --pv-list: 344px;
+    --pv-day: 360px;
+    /* Room to spare is shared, so Today isn't a sliver beside a wide list. */
+    --pv-today-grow: 4;
+    --pv-list-grow: 10;
   }
   /* Week and month take the whole row, above the list, so the change is in view. */
   .pv-wide > [data-panel="planner"] {

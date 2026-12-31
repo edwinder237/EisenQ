@@ -384,7 +384,7 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
       <div className={`${wide ? "pv-wide " : ""}pv-panels flex flex-1 flex-wrap items-stretch gap-4 px-6 max-sm:px-3`}>
         {has("priorities") && (
           <PrioritiesPanel
-            panel={place("priorities", wide ? "1 1 400px" : "999 1 var(--pv-list, 560px)")}
+            panel={place("priorities", wide ? "1 1 400px" : "var(--pv-list-grow, 999) 1 var(--pv-list, 560px)")}
             box={listBox}
             tasks={tasks} goals={goals} now={now} loading={loading} shown={quadrants} openId={open ? openId : null} armedId={armedId} draggedId={draggedId} drafts={drafts} wide={wide} width={listWidth}
             listHidden={!!open && (wide || listWidth < SIDE_BY_SIDE)}
@@ -411,7 +411,7 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
             onDraft={() => { release(); setDrafts(proposal); }} onKeepDraft={keepDraft} onDropDraft={() => setDrafts(null)} onLeaveOut={leaveOut} onUndo={undoPlan}
           />
         )}
-        {has("today") && <TodayPanel panel={place("today", "1 1 var(--pv-today, 340px)")} routine={routine} missed={missed} payments={payments} onManageRoutine={onRoutine} />}
+        {has("today") && <TodayPanel panel={place("today", `${wide ? "1" : "var(--pv-today-grow, 1)"} 1 var(--pv-today, 340px)`)} routine={routine} missed={missed} payments={payments} onManageRoutine={onRoutine} />}
       </div>
 
       <div role="toolbar" aria-label="Panels" className="sticky bottom-[18px] max-sm:bottom-2.5 z-[6] self-center flex items-center gap-1 mt-4 p-1.5 rounded-[20px]"

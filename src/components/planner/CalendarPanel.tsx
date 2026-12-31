@@ -151,7 +151,7 @@ export function CalendarPanel({ panel, view, anchor, now, tasks, events, calenda
         </Menu>
         <div role="group" aria-label="Planner shows" className="flex gap-0.5">
           {(["day", "week", "month"] as const).map((v) => (
-            <button key={v} aria-pressed={view === v} onClick={() => onView(v)} className="h-11 px-[13px] rounded-[11px] text-[14.5px] font-medium capitalize" style={tone(view === v)}>{v}</button>
+            <button key={v} aria-pressed={view === v} onClick={() => onView(v)} className="h-11 px-[13px] md:max-xl:px-[10px] rounded-[11px] text-[14.5px] font-medium capitalize" style={tone(view === v)}>{v}</button>
           ))}
         </div>
     </div>
