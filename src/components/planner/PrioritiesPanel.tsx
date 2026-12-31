@@ -52,7 +52,7 @@ export function PrioritiesPanel({ panel, box, tasks, goals, now, loading, shown,
   const openIn = (q: Quadrant) => inQuadrant(q).filter((t) => !isDone(t));
   const single = shown.length === 1;
   const roomy = single && !openId && !wide;
-  const tight = !!openId || width < 480;
+  const tight = !!openId || width < 430;
   // The one row that says what to do next: the first task of the first quadrant shown, once nothing is left over.
   const lead = left.length ? undefined : QUADRANTS.filter((q) => shown.includes(q.id)).map((q) => openIn(q.id)[0]).find(Boolean);
 

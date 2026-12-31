@@ -32,7 +32,7 @@ export function TodayPanel({ panel, routine, missed, payments, onManageRoutine }
     <Panel id="today" title="Today" {...panel}>
       <div className="px-5 pt-[18px] pb-3.5">
         <div className="flex items-baseline justify-between">
-          <h3 className="text-[20px] md:max-xl:text-[17px] whitespace-nowrap" style={SERIF}>Today&apos;s routine</h3>
+          <h3 className="text-[20px] whitespace-nowrap" style={SERIF}>Today&apos;s routine</h3>
           <button onClick={onManageRoutine} className="py-1 text-[14px] whitespace-nowrap" style={{ color: "var(--accent)" }}>Manage ›</button>
         </div>
         {routine.length === 0 ? (
