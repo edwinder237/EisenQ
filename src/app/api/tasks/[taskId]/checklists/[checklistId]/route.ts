@@ -18,6 +18,11 @@ const patchSchema = z.discriminatedUnion("op", [
     steps: z.array(z.object({ id: z.string().min(1), done: z.boolean() })).min(1).max(500),
   }),
   z.object({ op: z.literal("addStep"), text: z.string().min(1).max(5000) }),
+  // Several at once (a pasted list), with ids the browser chose.
+  z.object({
+    op: z.literal("addSteps"),
+    steps: z.array(z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(5000) })).min(1).max(200),
+  }),
   z.object({ op: z.literal("removeStep"), stepId: z.string().min(1) }),
   z.object({ op: z.literal("updateStep"), stepId: z.string().min(1), text: z.string().min(1).max(5000) }),
   z.object({ op: z.literal("setOptional"), stepId: z.string().min(1), optional: z.boolean() }),
@@ -87,6 +92,12 @@ export async function PATCH(
           ]),
         };
         break;
+      case "addSteps": {
+        const known = new Set(current.steps.map((s) => s.id));
+        const added = body.steps.filter((s) => !known.has(s.id)).map((s) => ({ ...s, order: 0, done: false }));
+        next = { ...current, steps: renumber([...current.steps, ...added]) };
+        break;
+      }
       case "removeStep":
         next = { ...current, steps: renumber(current.steps.filter((s) => s.id !== body.stepId)) };
         break;

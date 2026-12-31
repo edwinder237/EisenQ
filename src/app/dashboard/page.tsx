@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { isBlankStep, requiredStepsLeft, stepProgress } from "~/lib/checklist-steps";
 import { LinkifiedText } from "~/components/LinkifiedText";
 import { AssistantPanel, type AssistantSuggestion } from "~/components/AssistantPanel";
@@ -103,7 +102,9 @@ import toast, { Toaster } from "react-hot-toast";
 import { UserButton, useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Panel, PanelDock, PanelRow, QuadrantFilter, useHiddenSet, useMinWidth, usePanels, type PanelId } from "~/components/ModularPanels";
+import dynamic from "next/dynamic";
+import type { PlannerView as PlannerViewType } from "~/components/planner/PlannerView";
+import type { SavedChecklists } from "~/components/planner/Steps";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -129,6 +130,9 @@ type TaskPriority = "high" | "medium" | "low";
 type TaskStatus = "pending" | "in-progress" | "completed";
 type CalendarView = "day" | "grid" | "week" | "month";
 
+// Loaded on /v2 only, and drawn in the browser: it is all about the hour it is there.
+const PlannerView = dynamic(() => import("~/components/planner/PlannerView").then((m) => m.PlannerView), { ssr: false }) as typeof PlannerViewType;
+
 interface Task {
   _id: string;
   title: string;
@@ -137,6 +141,8 @@ interface Task {
   priority: TaskPriority;
   status: TaskStatus;
   dueDate?: string;
+  dueHasTime?: boolean; // only the planner view says; see planner-view.ts
+  plannedAt?: string; // when the planner view put it on the calendar; dueDate is then the deadline
   duration?: number;
   createdAt: string;
   updatedAt: string;
@@ -499,11 +505,9 @@ type SortableRowHandle = Pick<ReturnType<typeof useSortable>, "listeners" | "set
 
 // One "Up next" row. The grip inside is the drag handle; rows that follow their
 // due date (or are done) render the same but stay put.
-function SortableTaskRow({ id, disabled, selected, children }: {
+function SortableTaskRow({ id, disabled, children }: {
   id: string;
   disabled: boolean;
-  /** Modular layout: this row's task is the one open in the middle pane. */
-  selected?: boolean;
   children: (handle: SortableRowHandle) => ReactNode;
 }) {
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
@@ -515,8 +519,8 @@ function SortableTaskRow({ id, disabled, selected, children }: {
         transition,
         position: "relative",
         zIndex: isDragging ? 10 : undefined,
-        background: isDragging ? "var(--surface)" : selected ? "var(--chip)" : undefined,
-        boxShadow: isDragging ? "0 0 0 6px var(--surface), 0 10px 24px -10px rgba(0,0,0,0.45)" : selected ? "0 0 0 6px var(--chip)" : undefined,
+        background: isDragging ? "var(--surface)" : undefined,
+        boxShadow: isDragging ? "0 0 0 6px var(--surface), 0 10px 24px -10px rgba(0,0,0,0.45)" : undefined,
       }}>
       {children({ listeners, setActivatorNodeRef, isDragging })}
     </div>
@@ -525,35 +529,11 @@ function SortableTaskRow({ id, disabled, selected, children }: {
 
 export default function HomePage() {
   const confirm = useConfirm();
-  // /v2 serves this same page in the modular layout: the sections below as
-  // panels (src/components/ModularPanels.tsx). Every class that differs is
-  // chosen by `modular`, so /dashboard renders what it always has.
-  const modular = usePathname() === "/v2";
-  const panels = usePanels();
-  // Modular layout: quadrants its matrix filter hides, and whether the Planner
-  // panel (Task Planning's day grid, on the page) is showing.
-  const quadrantFilter = useHiddenSet("eisenq-v2-quadrants", 4);
-  const plannerPanelOn = modular && panels.open.planner;
-  // Modular layout: the "Wear" advice shows two lines until it is clicked.
-  const [wearOpen, setWearOpen] = useState(false);
-  // Modular layout, large screens: the task editor opens as a drawer inside the
-  // matrix panel instead of over the page. `taskSlot` is that drawer.
-  const isLarge = useMinWidth(1024);
-  const fitsPlannerToo = useMinWidth(1280);
-  const fitsTodayToo = useMinWidth(1680);
-  const [taskSlot, setTaskSlot] = useState<HTMLDivElement | null>(null);
-  const taskDocked = modular && isLarge && taskSlot !== null;
-  const dockTask = (node: ReactNode) => (taskDocked && taskSlot ? createPortal(node, taskSlot) : node);
-  // Modular layout: every scrollbar on the page (drawers and dialogs too) takes
-  // the theme's colors, so none shows a white track in dark mode.
-  useEffect(() => {
-    if (!modular) return;
-    const root = document.documentElement;
-    const before = root.style.scrollbarColor;
-    root.style.scrollbarColor = "var(--muted6) transparent";
-    return () => { root.style.scrollbarColor = before; };
-  }, [modular]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  // /v2 is this same page in the planner view: other panels, same data, drawers and dialogs.
+  const plannerView = usePathname() === "/v2";
+  // A task the planner view should open, asked for from the search or the bell.
+  const [plannerRequest, setPlannerRequest] = useState<{ id: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -836,8 +816,13 @@ export default function HomePage() {
     return format(new Date(dateString), "HH:mm");
   };
 
-  // Calendar task handlers
-  const openCalendarTaskForEdit = (task: Task) => {
+  // Calendar task handlers. A task the planner view planned has its own time,
+  // apart from its due date: that's the one the calendar shows and moves.
+  const timeFieldOf = (task: Task) => (task.plannedAt ? "plannedAt" : "dueDate");
+  const onCalendar = (task: Task): Task => (task.plannedAt ? { ...task, dueDate: task.plannedAt } : task);
+
+  const openCalendarTaskForEdit = (shown: Task) => {
+    const task = onCalendar(shown);
     setEditingCalendarTask(task);
     const taskDate = task.dueDate ? new Date(task.dueDate) : new Date();
     setCalendarTaskForm({
@@ -856,17 +841,17 @@ export default function HomePage() {
   // Planning grid: put a task at a time (or move/resize it). Optimistic.
   const scheduleTaskAt = async (task: Task, start: Date, duration: number) => {
     const before = tasks.find(t => t._id === task._id);
-    const dueDate = start.toISOString();
-    setTasks(prev => prev.map(t => t._id === task._id ? { ...t, dueDate, duration } : t));
+    const at = { [timeFieldOf(task)]: start.toISOString() };
+    setTasks(prev => prev.map(t => t._id === task._id ? { ...t, ...at, duration } : t));
     try {
       const res = await fetch("/api/tasks", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ _id: task._id, dueDate, duration }),
+        body: JSON.stringify({ _id: task._id, ...at, duration }),
       });
       if (!res.ok) throw new Error(String(res.status));
       const updated = await res.json() as Task;
-      setTasks(prev => prev.map(t => t._id === updated._id ? { ...t, ...updated } : t));
+      setTasks(prev => prev.map(t => t._id === updated._id ? { ...t, dueHasTime: undefined, ...updated } : t));
       toast.success(`${task.title} · ${format(start, "EEE h:mm a")}`);
     } catch {
       if (before) setTasks(prev => prev.map(t => t._id === before._id ? before : t));
@@ -940,7 +925,7 @@ export default function HomePage() {
             description: calendarTaskForm.description,
             quadrant: calendarTaskForm.quadrant,
             priority: calendarTaskForm.priority,
-            dueDate: fullDateTime.toISOString(),
+            [timeFieldOf(editingCalendarTask)]: fullDateTime.toISOString(),
             duration: calendarTaskForm.duration,
             goalId: calendarTaskForm.goalId || null,
           })
@@ -949,7 +934,7 @@ export default function HomePage() {
         if (response.ok) {
           const updatedTask = await response.json() as Task;
           setTasks(prev => prev.map(task =>
-            task._id === updatedTask._id ? { ...task, ...updatedTask } : task
+            task._id === updatedTask._id ? { ...task, dueHasTime: undefined, ...updatedTask } : task
           ));
           toast.success("Task updated successfully!");
         } else {
@@ -1020,7 +1005,7 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           _id: editingCalendarTask._id,
-          dueDate: tomorrow.toISOString(),
+          [timeFieldOf(editingCalendarTask)]: tomorrow.toISOString(),
         })
       });
 
@@ -1029,7 +1014,7 @@ export default function HomePage() {
         // Merge, don't replace: the list carries fields the PUT answer lacks
         // (subtask counts, assistant run), and the card reads them.
         setTasks(prev => prev.map(task =>
-          task._id === updatedTask._id ? { ...task, ...updatedTask } : task
+          task._id === updatedTask._id ? { ...task, dueHasTime: undefined, ...updatedTask } : task
         ));
         // The move is done: close, so the updated card is what's on screen.
         closeCalendarTaskModal();
@@ -1046,8 +1031,9 @@ export default function HomePage() {
   // Quick-sync a scheduled task to an external calendar, straight from its card.
   // Reschedule an overdue task to tomorrow, keeping its original time of day.
   // Helper functions for calendar
+  const calendarTasks = tasks.map(onCalendar);
   const getTasksForDate = (date: Date) => {
-    return tasks.filter(task => {
+    return calendarTasks.filter(task => {
       if (!task.dueDate) return false;
       const taskDate = new Date(task.dueDate);
       return isSameDay(taskDate, date);
@@ -1742,9 +1728,8 @@ export default function HomePage() {
   }, []);
 
   // Refetch planning events whenever the drawer opens or the viewed range changes
-  // (and, in the modular layout, while the Planner panel shows the day).
   useEffect(() => {
-    if (!(isCalendarDrawerOpen || plannerPanelOn) || !icalFeeds.length) { setPlanningEvents([]); setPlanningLoading(false); return; }
+    if (!isCalendarDrawerOpen || !icalFeeds.length) { setPlanningEvents([]); setPlanningLoading(false); return; }
     let rangeStart: Date;
     let rangeEnd: Date;
     if (calendarView === "day") {
@@ -1764,7 +1749,7 @@ export default function HomePage() {
     const controller = new AbortController();
     void fetchPlanningEvents(rangeStart, rangeEnd, controller.signal);
     return () => controller.abort();
-  }, [isCalendarDrawerOpen, plannerPanelOn, calendarView, gridDays, selectedDate, icalFeeds, fetchPlanningEvents]);
+  }, [isCalendarDrawerOpen, calendarView, gridDays, selectedDate, icalFeeds, fetchPlanningEvents]);
 
   // Checklist functions
   const fetchChecklistItems = async () => {
@@ -1855,7 +1840,7 @@ export default function HomePage() {
     tasks.find(t => t.routineRef?.kind === kind && t.routineRef.itemId === itemId && t.routineRef.date === date && !t.archivedAt);
 
   // Today's app tasks (with a due date) shown alongside calendar events in the side panel
-  const todaysScheduledTasks = tasks
+  const todaysScheduledTasks = calendarTasks
     .filter(t => t.dueDate && isSameDay(new Date(t.dueDate), new Date()))
     .sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime());
 
@@ -2787,6 +2772,8 @@ export default function HomePage() {
           quadrant: formData.quadrant,
           priority: formData.quadrant === "urgent-important" ? "high" : formData.priority,
           dueDate: dueDateValue,
+          // In the planner view a due date is a deadline, with a time only if one was picked.
+          ...(plannerView && dueDateValue ? { dueHasTime: formData.dueTime !== "12:00" } : {}),
           duration: formData.duration || undefined,
           goalId: formData.goalId || undefined
         })
@@ -3275,6 +3262,8 @@ export default function HomePage() {
     if (task.status !== "completed") {
       const gate = checklistGate(task);
       if (gate) {
+        // The matrix says it on the task's row; the planner view has no such row.
+        if (plannerView) toast.error(`${gate.remaining} required step${gate.remaining === 1 ? "" : "s"} left on ${gate.name}`);
         setGateHintTaskId(task._id);
         setTimeout(() => setGateHintTaskId(prev => (prev === task._id ? null : prev)), 4000);
         playUncompleteSound();
@@ -3306,7 +3295,8 @@ export default function HomePage() {
         // count in step so goal progress and the parent's checklist stay accurate.
         const delta = task.status === "completed" ? -1 : 1;
         setTasks(prev => prev.map(t => {
-          if (t._id === task._id) return updatedTask;
+          // The answer is the task alone; how many subtasks it has isn't on it.
+          if (t._id === task._id) return { ...updatedTask, subtaskCount: t.subtaskCount, subtaskCompletedCount: t.subtaskCompletedCount };
           if (task.linkedParentId && t._id === task.linkedParentId) {
             return { ...t, subtaskCompletedCount: Math.max(0, (t.subtaskCompletedCount ?? 0) + delta) };
           }
@@ -3628,48 +3618,21 @@ export default function HomePage() {
     setIsModalOpen(true);
   };
 
-  const taskFormOf = (task: Task) => {
+  const openTaskForEdit = async (task: Task) => {
+    if (plannerView) { setPlannerRequest({ id: task._id }); return; }
+    setEditingTask(task);
     const taskDate = task.dueDate ? new Date(task.dueDate) : null;
-    const duration: number | "" = task.duration ?? "";
-    return {
+    setFormData({
       title: task.title,
       description: task.description ?? "",
       quadrant: task.quadrant,
       priority: task.priority,
       dueDate: taskDate ? format(taskDate, "yyyy-MM-dd") : "",
       dueTime: taskDate ? format(taskDate, "HH:mm") : "12:00",
-      duration,
+      duration: task.duration ?? "",
       goalId: task.goalId ?? "",
       linkedParentId: task.linkedParentId ?? ""
-    };
-  };
-
-  // Docked editor only: the matrix stays clickable beside it, so opening
-  // another task (or a new one) could drop edits that Save hasn't sent yet.
-  // Ask first. True when it is fine to go on.
-  const leaveDockedTask = async () => {
-    if (!taskDocked || !isModalOpen) return true;
-    const saved = editingTask ? taskFormOf(editingTask) : null;
-    const dirty = saved
-      ? (Object.keys(saved) as (keyof typeof saved)[]).some((k) => String(formData[k]) !== String(saved[k]))
-      : formData.title.trim() !== "" || formData.description.trim() !== "";
-    if (dirty && !(await confirm({
-      title: "Discard unsaved changes?",
-      message: `Your edits to "${formData.title || "this task"}" haven't been saved.`,
-      confirmLabel: "Discard",
-      destructive: true,
-    }))) return false;
-    void flushAllStepOps();
-    setNewSubtaskTitle("");
-    cancelEditSubtask();
-    setNestPickerOpen(false);
-    return true;
-  };
-
-  const openTaskForEdit = async (task: Task) => {
-    if (editingTask?._id !== task._id && !(await leaveDockedTask())) return;
-    setEditingTask(task);
-    setFormData(taskFormOf(task));
+    });
     setIsModalOpen(true);
 
     // Fetch subtasks if this is a parent task (not a subtask itself)
@@ -4251,513 +4214,126 @@ export default function HomePage() {
   const fmtMoney = (n: number) =>
     `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  // The greeting, the weather line and the focus goals: under the masthead on
-  // /dashboard. In the modular layout the top bar carries the greeting, and
-  // the rest is a strip above the quadrants (or, with the matrix hidden, a
-  // card at the top of the Today panel): one row where its panel is wide,
-  // stacked where it is narrow.
-  const greetingBlock = (
-    <div className={modular ? "flex flex-col @3xl:flex-row @3xl:items-start @3xl:justify-between gap-4 @3xl:gap-10 rounded-2xl mb-[14px]" : "flex flex-col md:flex-row md:items-start md:justify-between gap-5 md:gap-10 mb-[22px] pb-[22px]"}
-      style={modular ? { background: "var(--card)", border: "1px solid var(--card-bd)", padding: "16px 22px" } : { borderBottom: "1px solid var(--line)" }}>
-      {(!modular || weatherSummary) && (
-      <div className={modular ? "min-w-0 @3xl:flex-1" : undefined}>
-        {!modular && (
-        <>
-        <div style={{ fontFamily: "var(--font-serif)" }} className="text-[27px] md:text-[34px] font-normal leading-[1.1]">
-          {greeting}{firstName ? `, ${firstName}` : ""}.
-        </div>
-        <div className="text-[14px] mt-1.5" style={{ color: "var(--muted)" }}>
-          {format(new Date(), "EEEE, MMMM d")} · here&apos;s what deserves your attention today.
-        </div>
-        </>
-        )}
-        {weatherSummary && (
-          <div className={modular ? "flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]" : "flex flex-wrap items-center gap-x-3 gap-y-2 mt-3 text-[13px]"} style={{ color: "var(--muted5)" }}>
-            <span className="flex items-center gap-1.5">
-              <Cloud className="w-[15px] h-[15px]" />
-              <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[17px] leading-none">
-                {weatherSummary.temp}°
-              </span>
-              {weatherSummary.label} · feels {weatherSummary.feels}°
-            </span>
-            {clothingSuggestion && (modular ? (
-              // On a line of its own under the weather and the place; click for all of it.
-              <button type="button" onClick={() => setWearOpen((v) => !v)} aria-expanded={wearOpen}
-                title={wearOpen ? "Show less" : "Show all"}
-                className={cn("order-last basis-full text-left leading-[1.5]", !wearOpen && "line-clamp-2")}>
-                <span className="text-[10px] tracking-[0.1em] uppercase" style={{ color: "var(--muted2)" }}>Wear</span>
-                &nbsp;&nbsp;{clothingSuggestion}
-              </button>
-            ) : (
-              <>
-                <span className="w-[3px] h-[3px] rounded-full" style={{ background: "var(--muted6)" }} />
-                <span>
-                  <span className="text-[10px] tracking-[0.1em] uppercase" style={{ color: "var(--muted2)" }}>Wear</span>
-                  &nbsp;&nbsp;{clothingSuggestion}
-                </span>
-              </>
-            ))}
-            <span className={modular ? "hidden" : "w-[3px] h-[3px] rounded-full"} style={{ background: "var(--muted6)" }} />
-            <span className="flex items-center gap-1.5"><MapPin className="w-[13px] h-[13px]" />{weatherLocation}</span>
-          </div>
-        )}
-      </div>
-      )}
-      {/* in focus — active goals across all periods */}
-      <div className={modular ? "@3xl:text-right @3xl:shrink-0 @3xl:min-w-[220px] @3xl:max-w-[40%]" : "md:text-right md:shrink-0 md:pt-2 md:min-w-[240px]"}>
-        <div className="text-[10px] tracking-[0.14em] uppercase mb-[9px]" style={{ color: "var(--muted2)" }}>In focus</div>
-        {focusGoals.length > 0 ? (
-          <div className="flex flex-col gap-[13px]">
-            {focusGoals.map((goal) => {
-              const counts = goalTaskCounts.get(goal._id);
-              return (
-                <div key={goal._id} onClick={() => setIsGoalsExpanded(true)} className="cursor-pointer">
-                  <div className={modular ? "flex items-baseline gap-2 @3xl:justify-end" : "flex items-baseline gap-2 md:justify-end"}>
-                    <span className="text-[9px] tracking-[0.1em] uppercase shrink-0" style={{ color: "var(--muted3)" }}>{goalTagLabel(goal)}</span>
-                    <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[17px] leading-[1.2]">{goal.title}</span>
-                  </div>
-                  {counts && counts.total > 0 && (
-                    <div className={modular ? "flex items-center gap-2 @3xl:justify-end mt-[6px]" : "flex items-center gap-2 md:justify-end mt-[6px]"}>
-                      <div className="w-[80px] h-[4px] rounded-full overflow-hidden" style={{ background: "var(--line3)" }}>
-                        <div className="h-full" style={{ width: `${(counts.done / counts.total) * 100}%`, background: "var(--pill-active)" }} />
-                      </div>
-                      <span className="text-[11px]" style={{ color: "var(--muted)" }}>{counts.done} / {counts.total}</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            <div className={modular ? "flex items-center gap-3 @3xl:justify-end" : "flex items-center gap-3 md:justify-end"}>
-              {focusMoreCount > 0 && (
-                <button onClick={() => setIsGoalsExpanded(true)} className="text-[12px] font-semibold" style={{ color: "var(--accent)" }}>
-                  +{focusMoreCount} more
-                </button>
-              )}
-              <button onClick={() => { setShowUnfinishedGoals(false); setIsGoalsExpanded(true); }}
-                className="text-[12px] font-semibold inline-flex items-center gap-1.5" style={{ color: "var(--accent)" }}>
-                Manage goals ›
-                {pastUnfinishedGoals.length > 0 && (
-                  <span className="text-[10px] rounded-full px-[6px] py-px" style={{ background: "var(--chip)", color: "var(--muted5)" }}>
-                    {pastUnfinishedGoals.length} unfinished
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div onClick={() => setIsGoalsExpanded(true)} style={{ fontFamily: "var(--font-serif)", color: "var(--muted3)" }}
-              className="text-[19px] leading-[1.25] cursor-pointer">
-              No goal set yet
-            </div>
-            <button onClick={() => setIsGoalsExpanded(true)} className="inline-block mt-[9px] text-[12.5px] font-semibold" style={{ color: "var(--accent)" }}>
-              + Add a focus ›
-            </button>
-          </>
-        )}
-      </div>
-    </div>
+  // The planner view calls a quadrant by one name everywhere, this form included.
+  const quadrantLabel = (q: TaskQuadrant) => (plannerView ? MATRIX_META[q].name : QUADRANT_SHORT[q]);
+
+  const toggleTheme = () => {
+    const newValue = !isDarkMode;
+    setDarkMode(newValue);
+    localStorage.setItem("eisenq-dark-mode", String(newValue));
+  };
+  const openSearch = () => { setSearchOpen(true); void fetchMyndlistTemplates(); };
+
+  // Socle's bell (src/vendor/socle-bell, never edited here): EisenQ's
+  // reminders, plus the notices sent through Socle in live mode, in EisenQ's
+  // own look and words (notifications-bell-theme.ts).
+  const bell = notifApi && (
+    <SocleBell
+      sessionUrl={notifMode === "live" ? "/api/notifications/bell-session" : null}
+      reminders={notifApi}
+      refreshKey={notifRefreshKey}
+      onOpen={openNotificationTarget}
+      onMarkDone={(target) => { if (target.type !== "task") return; const t = tasks.find(x => x._id === target.id); if (t && t.status !== "completed") void handleToggleComplete(t); }}
+      markDoneTypes={BELL_MARK_DONE_TYPES}
+      onOpenSettings={() => openSettings("notifications")}
+      onOpenChange={(open) => { if (open) refreshBellFooter(); }}
+      footer={bellFooter}
+      appearance={BELL_APPEARANCE}
+      labels={BELL_LABELS}
+    />
   );
 
-  // Today's sections (routine, schedule, payments): above the matrix on
-  // /dashboard, in the right-hand panel in the modular layout.
-  const todaySections = (
-    <>
-      {/* ===== Today (routine + schedule) ===== */}
-      <div className={modular ? "mb-[14px]" : "mx-auto max-w-[1320px] px-5 md:px-10 mb-[22px]"}>
-        {!modular && (
-        <div className="flex flex-wrap items-baseline gap-3 mt-1 mb-4">
-          <span style={{ fontFamily: "var(--font-serif)" }} className="text-[23px] md:text-[26px]">Today</span>
-          <span className="text-[13px]" style={{ color: "var(--muted)" }}>your routine and what&apos;s on the calendar</span>
-        </div>
-        )}
-        <div className={modular ? "grid grid-cols-1 @4xl:grid-cols-[1fr_340px] gap-[14px]" : "grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-[22px]"}>
-          {/* Today's routine */}
-          <div className="rounded-2xl min-w-0" style={{ background: "var(--card)", border: "1px solid var(--card-bd)", padding: "22px 24px" }}>
-            <div className="flex items-baseline justify-between mb-3">
-              <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[20px]">Today&apos;s routine</span>
-              <button onClick={() => setRoutineDrawerOpen(true)} className="text-[12px]" style={{ color: "var(--accent)" }}>Manage ›</button>
-            </div>
-            {routineTotal === 0 ? (
-              <div className="py-1">
-                <div className="text-[14px]" style={{ color: "var(--ink3)" }}>No routine yet.</div>
-                <div className="text-[12.5px] mt-1 mb-3" style={{ color: "var(--muted)" }}>Add the small daily things you want to stay on top of.</div>
-                <button onClick={() => setRoutineDrawerOpen(true)} className="text-[12.5px] font-semibold" style={{ color: "var(--accent)" }}>+ Build your routine</button>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-3 mb-[22px]">
-                  <div className="flex-1 h-[6px] rounded-full overflow-hidden" style={{ background: "var(--line3)" }}>
-                    <div className="h-full rounded-full" style={{ width: `${routineTotal ? (routineDone / routineTotal) * 100 : 0}%`, background: "var(--pill-active)" }} />
-                  </div>
-                  <span className="text-[12px] whitespace-nowrap" style={{ color: "var(--muted)" }}>{routineDone} of {routineTotal} done</span>
-                </div>
-                {/* Split into two explicit columns so the sequence runs down the
-                    first column before continuing in the second, rather than
-                    zig-zagging across rows. */}
-                {(() => {
-                  const chip = (text: string, tone: "muted" | "late" = "muted", title?: string) => (
-                    <span title={title} className="text-[10px] px-[7px] py-px rounded-[5px] shrink-0 whitespace-nowrap"
-                      style={tone === "late" ? { color: "var(--tag-fg)", background: "var(--tag-bg)" } : { color: "var(--muted5)", background: "var(--chip)" }}>
-                      {text}
-                    </span>
-                  );
-                  // Scheduled time if it's on the schedule, else a calendar button on hover.
-                  const scheduleControl = (ref: RoutineRef, title: string, at?: string) => {
-                    const linked = linkedRoutineTask(ref.kind, ref.itemId, ref.date);
-                    if (linked?.dueDate && linked.status !== "completed") {
-                      const due = new Date(linked.dueDate);
-                      return (
-                        <button onClick={() => openRoutineScheduler(ref, title, at)} title="On your schedule — click to move it"
-                          className="flex items-center gap-1 text-[10px] px-[7px] py-px rounded-[5px] shrink-0 whitespace-nowrap"
-                          style={{ color: "var(--accent)", background: "var(--chip)" }}>
-                          <CalendarClock className="w-[11px] h-[11px]" />
-                          {format(due, todayStr === format(due, "yyyy-MM-dd") ? "h:mm a" : "EEE h:mm a")}
-                        </button>
-                      );
-                    }
-                    return (
-                      <button onClick={() => openRoutineScheduler(ref, title, at)} title="Put it on your schedule"
-                        className="shrink-0 p-0.5 rounded opacity-50 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-                        style={{ color: "var(--muted2)" }}>
-                        <CalendarPlus className="w-[13px] h-[13px]" />
-                      </button>
-                    );
-                  };
-                  // Step progress of this occurrence's run; opens its checklist.
-                  const runChip = (ref: RoutineRef) => {
-                    const run = linkedRoutineTask(ref.kind, ref.itemId, ref.date);
-                    if (!run?.checklists?.length) return null;
-                    const p = run.checklists.reduce((acc, c) => {
-                      const sp = stepProgress(c.steps);
-                      return { done: acc.done + sp.done + sp.optionalDone, total: acc.total + sp.total + sp.optionalTotal };
-                    }, { done: 0, total: 0 });
-                    const finished = run.status === "completed" || (p.total > 0 && p.done === p.total);
-                    return (
-                      <button onClick={() => void openTaskForEdit(run)} title={`Open ${run.checklists.map(c => c.name).join(", ")}`}
-                        className="flex items-center gap-1 text-[10px] px-[7px] py-px rounded-[5px] shrink-0 whitespace-nowrap tabular-nums"
-                        style={{ color: finished ? "var(--muted5)" : "var(--accent)", background: "var(--chip)" }}>
-                        <ListChecks className="w-[11px] h-[11px]" />
-                        {p.done}/{p.total}
-                      </button>
-                    );
-                  };
-                  const schedulerPanel = (ref: RoutineRef) => {
-                    const r = routineSchedule;
-                    if (!r || r.kind !== ref.kind || r.itemId !== ref.itemId || r.date !== ref.date) return null;
-                    return (
-                      <div className="flex flex-wrap items-center gap-2 mt-2 ml-[25px] rounded-[10px]" style={{ padding: "8px 10px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
-                        <input type="datetime-local" value={r.value} autoFocus
-                          onChange={(e) => setRoutineSchedule(prev => prev ? { ...prev, value: e.target.value } : prev)}
-                          onKeyDown={(e) => { if (e.key === "Enter") void handleSaveRoutineSchedule(); if (e.key === "Escape") setRoutineSchedule(null); }}
-                          className="text-[12.5px] rounded-[8px] outline-none" style={{ padding: "5px 8px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)", colorScheme: "inherit" }} />
-                        <button onClick={() => void handleSaveRoutineSchedule()} disabled={!r.value}
-                          className="text-[12px] font-semibold rounded-[8px] disabled:opacity-50" style={{ padding: "5px 12px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>
-                          {r.taskId ? "Move" : "Schedule"}
-                        </button>
-                        {r.taskId && (
-                          <button onClick={() => void handleUnscheduleRoutine(r.taskId!)} className="text-[12px]" style={{ color: "var(--tag-fg)" }}>Unschedule</button>
-                        )}
-                        <button onClick={() => setRoutineSchedule(null)} className="text-[12px]" style={{ color: "var(--muted)" }}>Cancel</button>
-                      </div>
-                    );
-                  };
-                  // Carried over from earlier days: done late, or let go. Kept out of
-                  // today's list so a glance shows what to do now; they live in
-                  // the "Catch up" line below instead.
-                  const missedRows = carriedChecklistItems.map(({ item, missed }) => {
-                      const latest = missed[0]!;
-                      const ref: RoutineRef = { kind: "checklist", itemId: item._id, date: latest };
-                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek, item.everyWeeks) : "Daily";
-                      return (
-                        <div key={`missed-${item._id}`} className="group flex flex-col">
-                          <div className="flex items-start gap-[10px]">
-                            <span className="w-[15px] shrink-0" />
-                            <span className="qcheck mt-[2px]" title="Done — mark it caught up" onClick={() => void handleResolveMissed(item, latest, "complete")} />
-                            <div className={ROW_BODY}>
-                            <span className={ROW_TITLE} style={{ color: "var(--ink2)" }}>{item.title}</span>
-                            {item.description && renderDescriptionInfo(item.title, item.description)}
-                            {chip(missedLabel(missed, todayStr), "muted", missed.length > 1 ? `Missed ${missed.map(d => relativeDayLabel(d, todayStr)).join(", ")}` : undefined)}
-                            {cadence && chip(`↻ ${cadence}`)}
-                            {runChip(ref)}
-                            {scheduleControl(ref, item.title)}
-                            <button onClick={() => void handleResolveMissed(item, latest, "dismiss")} title="Let it go — stop carrying it"
-                              className="shrink-0 p-0.5 rounded opacity-50 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-                              style={{ color: "var(--muted2)" }}>
-                              <X className="w-[13px] h-[13px]" />
-                            </button>
-                            </div>
-                          </div>
-                          {schedulerPanel(ref)}
-                        </div>
-                      );
-                    });
-                  const rows = [
-                    ...todaysChecklistItems.map((item, idx) => {
-                      const done = isChecklistItemCompletedToday(item);
-                      const ref: RoutineRef = { kind: "checklist", itemId: item._id, date: todayStr };
-                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek, item.everyWeeks) : null;
-                      // Daily items don't carry over; a quiet count of recent misses instead.
-                      const recentMisses = item.frequency === "daily" && !carriesOver(item)
-                        ? missedDates({ ...item, caughtUpThrough: undefined }, todayStr, 7).length : 0;
-                      return (
-                        <div key={item._id} className="group flex flex-col">
-                          <div className="flex items-start gap-[10px]">
-                            <span className="text-[11px] tabular-nums w-[15px] text-right shrink-0 mt-[3px]" style={{ color: "var(--muted4)" }}>{idx + 1}</span>
-                            <span className={cn("qcheck mt-[2px]", done && "checked")} onClick={() => void handleToggleChecklistItem(item._id)} />
-                            <div className={ROW_BODY}>
-                            <span className={ROW_TITLE} style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{item.title}</span>
-                            {item.description && renderDescriptionInfo(item.title, item.description)}
-                            {!done && (item.dueTime ?? item.startTime) && (pastDueTime({ intervalDays: 1, nextDueDate: todayStr, dueTime: item.dueTime }, todayStr, format(new Date(), "HH:mm"))
-                              ? chip(`Missed ${hoursLabel({ dueTime: item.dueTime }).replace("by ", "")}`, "late")
-                              : chip(hoursLabel(item)))}
-                            {cadence && chip(`↻ ${cadence}`, undefined, item.season ? `Active ${seasonLabel(item.season)}` : undefined)}
-                            {recentMisses > 0 && (
-                              <span className="text-[10.5px] shrink-0 whitespace-nowrap" style={{ color: "var(--muted4)" }} title="Days missed in the last week">
-                                {7 - recentMisses}/7
-                              </span>
-                            )}
-                            {runChip(ref)}
-                            {!done && scheduleControl(ref, item.title, item.startTime ?? item.dueTime)}
-                            </div>
-                          </div>
-                          {schedulerPanel(ref)}
-                        </div>
-                      );
-                    }),
-                    ...dueMaintenanceItems.map((m) => {
-                      const done = isMaintenanceDoneToday(m);
-                      const late = !done && maintenanceDaysLate(m) > 0;
-                      const ref: RoutineRef = { kind: "maintenance", itemId: m._id, date: m.nextDueDate };
-                      return (
-                        <div key={m._id} className="group flex flex-col">
-                          <div className="flex items-start gap-[10px]">
-                            <span className="w-[15px] shrink-0" />
-                            <span className={cn("qcheck mt-[2px]", done && "checked")} onClick={() => { if (!done) void handleMarkMaintenanceDone(m._id); }} />
-                            <div className={ROW_BODY}>
-                            <span className={ROW_TITLE} style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{m.title}</span>
-                            {m.description && renderDescriptionInfo(m.title, m.description)}
-                            {!done && (late
-                              ? chip(`Late${maintenanceDaysLate(m) > 1 ? ` ${maintenanceDaysLate(m)}d` : ""}`, "late")
-                              : pastDueTime(m, todayStr, format(new Date(), "HH:mm"))
-                                ? chip(`Missed ${hoursLabel({ dueTime: m.dueTime }).replace("by ", "")}`, "late")
-                                : chip(m.dueTime || m.startTime ? `Today ${hoursLabel(m)}` : "Due today"))}
-                            {chip(`↻ ${hasWeekdays(m) ? weekdaysLabel(m.daysOfWeek!) : intervalLabel(m.intervalDays)}`, "muted", [m.season ? `Active ${seasonLabel(m.season)}` : "", m.lastCompletedDate ? `Last done ${m.lastCompletedDate}` : ""].filter(Boolean).join(" · ") || undefined)}
-                            {runChip(ref)}
-                            {!done && scheduleControl(ref, m.title, m.startTime ?? m.dueTime)}
-                            </div>
-                          </div>
-                          {schedulerPanel(ref)}
-                        </div>
-                      );
-                    }),
-                  ];
-                  const half = Math.ceil(rows.length / 2);
-                  const missedCount = carriedChecklistItems.length;
-                  return (
-                    <>
-                    {rows.length > 0 && (
-                    <div className={modular ? "grid grid-cols-1 @md:grid-cols-2 gap-x-10 gap-y-[18px]" : "grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-[18px]"}>
-                      <div className="flex flex-col gap-[18px] min-w-0">{rows.slice(0, half)}</div>
-                      {rows.length > half && (
-                        <div className="flex flex-col gap-[18px] min-w-0">{rows.slice(half)}</div>
-                      )}
-                    </div>
-                    )}
-                    {missedCount > 0 && (
-                      <div className={rows.length > 0 ? "mt-[22px] pt-[14px]" : ""} style={rows.length > 0 ? { borderTop: "1px solid var(--line2)" } : undefined}>
-                        <button onClick={() => setCatchUpOpen(v => !v)} aria-expanded={catchUpOpen}
-                          className="w-full flex items-center gap-2 text-left min-w-0">
-                          <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ background: "var(--tag-fg)" }} />
-                          <span className="text-[12.5px] font-semibold shrink-0" style={{ color: "var(--ink3)" }}>Catch up</span>
-                          <span className="text-[12px] shrink-0 tabular-nums" style={{ color: "var(--muted)" }}>· {missedCount} missed</span>
-                          {!catchUpOpen && (
-                            <span className="text-[12px] truncate min-w-0 hidden sm:inline" style={{ color: "var(--muted4)" }}>
-                              {carriedChecklistItems.map(c => c.item.title).join(", ")}
-                            </span>
-                          )}
-                          <span className="ml-auto text-[12px] shrink-0" style={{ color: "var(--accent)" }}>{catchUpOpen ? "Hide" : "Show ›"}</span>
-                        </button>
-                        {catchUpOpen && (
-                          <div className={modular ? "grid grid-cols-1 @md:grid-cols-2 gap-x-10 gap-y-[14px] mt-[14px]" : "grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-[14px] mt-[14px]"}>
-                            {missedRows}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    </>
-                  );
-                })()}
-              </>
-            )}
-          </div>
-          {/* Today's schedule. Modular layout: only while the Planner panel, which shows the same day, is hidden. */}
-          {(!modular || !panels.open.planner) && (
-          <div className="rounded-2xl overflow-hidden" style={{ background: "var(--card)", border: "1px solid var(--card-bd)" }}>
-            <div style={{ padding: "22px 24px" }}>
-              <div className="flex items-baseline justify-between mb-3">
-                <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[17px]">Today&apos;s schedule</span>
-                <button onClick={() => setIsCalendarDrawerOpen(true)} className="text-[12px]" style={{ color: "var(--accent)" }}>Open ›</button>
-              </div>
-              {todaysScheduleItems.length === 0 ? (
-                <div className="pt-1">
-                  <div className="text-[13.5px]" style={{ color: "var(--ink3)" }}>
-                    {socleOffer.connected && socleBusy.loading ? "Asking Socle…" : "Nothing scheduled today."}
-                  </div>
-                  <div className="text-[12px] mt-1" style={{ color: "var(--muted)" }}>
-                    {socleOffer.connected
-                      ? socleBusy.trouble ?? "Nothing else from Socle for the rest of today."
-                      : "Add a task with a time, or connect a calendar in settings."}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-0.5">
-                  {todaysScheduleItems.map((item) => {
-                    if (item.kind === "task") {
-                      const t = item.task;
-                      const doFirst = t.quadrant === "urgent-important";
-                      return (
-                        <div key={`task-${t._id}`} className="flex gap-3 cursor-pointer" onClick={() => void openTaskForEdit(t)}>
-                          <span className="text-[11px] w-[52px] text-right pt-0.5 shrink-0" style={{ color: "var(--muted2)" }}>{t.dueDate ? format(new Date(t.dueDate), "h:mm") : ""}</span>
-                          <div className="flex-1 pb-3 pl-[14px] ml-0.5" style={{ borderLeft: `2px solid ${doFirst ? "var(--q-do-first)" : "var(--form-bd)"}` }}>
-                            <div className="flex items-center gap-2">
-                              <span className="text-[13.5px]" style={t.status === "completed" ? { color: "var(--strike)", textDecoration: "line-through" } : { color: "var(--ink)" }}>{t.title}</span>
-                              {doFirst && <span className="text-[10px] px-[7px] py-px rounded-[5px]" style={{ color: "var(--tag-fg)", background: "var(--tag-bg)" }}>Do First</span>}
-                            </div>
-                            <div className="text-[11.5px]" style={{ color: "var(--muted)" }}>
-                              {t.dueDate ? format(new Date(t.dueDate), "h:mm a") : ""}{t.duration ? ` · ${t.duration} min` : ""}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    }
-                    const ev = item.event;
-                    // Socle is asked from now on: a block it cut at that time is under way.
-                    const underway = !ev.allDay && new Date(ev.start).getTime() <= Date.now() && new Date(ev.end).getTime() > Date.now();
-                    return (
-                      <div key={`event-${ev.id}`} className="flex gap-3">
-                        <span className="text-[11px] w-[52px] text-right pt-0.5 shrink-0" style={{ color: "var(--muted2)" }}>
-                          {ev.allDay ? "all day" : underway ? "now" : format(new Date(ev.start), "h:mm")}
-                        </span>
-                        <div className="flex-1 pb-3 pl-[14px] ml-0.5" style={{ borderLeft: "2px solid var(--form-bd)" }}>
-                          <div className="text-[13.5px]" style={{ color: "var(--ink2)" }}>{ev.title}</div>
-                          <div className="text-[11.5px]" style={{ color: "var(--muted)" }}>
-                            {ev.allDay ? ev.calendar : `${format(new Date(ev.start), "h:mm a")}–${format(new Date(ev.end), "h:mm a")} · ${ev.calendar}`}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {socleOffer.connected && socleBusy.trouble && (
-                    <div role="alert" className="flex items-center gap-1.5 pt-1 text-[11.5px]" style={{ color: "var(--muted)" }}>
-                      <AlertCircle className="w-3 h-3" />
-                      {socleBusy.trouble}
-                    </div>
-                  )}
-                  {calendarFeedError && (
-                    <div className="flex items-center gap-1.5 pt-1 text-[11.5px]" style={{ color: "var(--muted)" }}>
-                      <AlertCircle className="w-3 h-3" />
-                      A calendar feed couldn&apos;t be loaded — check its URL in settings.
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-          )}
-        </div>
-      </div>
-      {/* Payments load failure — otherwise invisible */}
-      {paymentsError && (
-        <div className={modular ? "mb-1" : "mx-auto max-w-[1320px] px-5 md:px-10 mb-1"}>
-          <div className="flex items-center gap-2 px-1 text-[12.5px]" style={{ color: "var(--muted)" }}>
-            <AlertCircle className="w-3.5 h-3.5" />
-            Couldn&apos;t load payments
-            <button onClick={() => void fetchPaymentsDue(paymentsDate)} className="font-semibold" style={{ color: "var(--accent)" }}>Retry</button>
-          </div>
-        </div>
-      )}
-
-      {/* ===== Payments due bar ===== */}
-      {paymentsSummary && (
-        <div className={modular ? "mb-1" : "mx-auto max-w-[1320px] px-5 md:px-10 mb-1"}>
-          {paymentsSummary.hasDue ? (
-            <div onClick={() => setPaymentsDrawerOpen(true)}
-              className="flex flex-wrap items-center justify-between gap-x-[22px] gap-y-[14px] rounded-[14px] px-[22px] py-[15px] cursor-pointer"
-              style={{ background: "var(--card)", border: "1px solid var(--card-bd)" }}>
-              <div className={modular ? "flex flex-wrap items-center gap-x-[13px] gap-y-2 min-w-0" : "flex items-center gap-[13px]"}>
-                <span className="text-[11px] tracking-[0.12em] uppercase" style={{ color: "var(--muted2)" }}>Payments due</span>
-                {renderPaymentsDateNav()}
-                <span className="w-[13px] h-[13px] rounded-full shrink-0" style={{ border: "1.5px solid var(--accent)" }} />
-                <span className="text-[15px] font-semibold" style={{ color: "var(--ink)" }}>{fmtMoney(paymentsSummary.totalDue)}</span>
-                <span className="text-[12px]" style={{ color: "var(--muted)" }}>· {paymentsSummary.count} payment{paymentsSummary.count === 1 ? "" : "s"}</span>
-              </div>
-              <div className={modular ? "flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px]" : "flex items-center gap-5 text-[12.5px]"} style={{ color: "var(--muted)" }}>
-                <span>Income <span style={{ color: "var(--ink3)" }}>{fmtMoney(paymentsSummary.income)}</span></span>
-                <span>Day ends <span className="font-semibold" style={{ color: paymentsSummary.dayEnds >= 0 ? "#16a34a" : "var(--tag-fg)" }}>
-                  {paymentsSummary.dayEnds >= 0 ? "+" : "−"}{fmtMoney(paymentsSummary.dayEnds)}
-                </span></span>
-              </div>
-            </div>
-          ) : (
-            <div className={modular ? "flex flex-wrap items-center gap-x-[10px] gap-y-1 px-1 pt-1.5 pb-0.5 text-[12.5px]" : "flex items-center gap-[10px] px-1 pt-1.5 pb-0.5 text-[12.5px]"} style={{ color: "var(--muted)" }}>
-              <span className="w-[15px] h-[15px] rounded-full flex items-center justify-center text-[9px]" style={{ border: "1.5px solid var(--accent)", color: "var(--accent)" }}>✓</span>
-              {renderPaymentsDateNav()}
-              Nothing due{paymentsDateIsToday ? " today" : ""} — day ends <span className="font-semibold" style={{ color: "var(--ink3)" }}>+{fmtMoney(paymentsSummary.income)}</span>
-            </div>
-          )}
-        </div>
-      )}
-    </>
-  );
-
-  // Modular layout: the quadrants the matrix's filter leaves showing, and a
-  // grid that puts as many across as its panel has room for.
-  const visibleQuadrants = modular ? MATRIX_ORDER.filter((q) => !quadrantFilter.hidden.includes(q)) : MATRIX_ORDER;
-  const matrixGridCls = !modular
-    ? "grid grid-cols-1 md:grid-cols-2 gap-[22px]"
-    : [
-        "grid grid-cols-1 gap-[14px]",
-        "grid grid-cols-1 @2xl:grid-cols-2 gap-[14px]",
-        "grid grid-cols-1 @2xl:grid-cols-2 @5xl:grid-cols-3 gap-[14px]",
-        "grid grid-cols-1 @2xl:grid-cols-2 @7xl:grid-cols-4 gap-[14px]",
-      ][visibleQuadrants.length - 1];
-  // A side panel's width beside the matrix; alone, a panel takes the row.
-  const sidePanelCls = "lg:w-[300px] xl:w-[320px] 2xl:w-[360px] lg:shrink-0";
-  // Modular layout with a task open: the matrix panel holds both, its quadrants
-  // as a list and the task in a drawer beside them.
-  const taskOpen = taskDocked && isModalOpen;
-  // Hiding the matrix takes its drawer along, so the open task closes first.
-  const togglePanel = async (id: PanelId) => {
-    if (id === "matrix" && taskOpen) {
-      if (!panels.open.planner && !panels.open.today) return; // the last panel stays
-      if (!(await leaveDockedTask())) return;
-      closeModal();
-    }
-    panels.toggle(id);
+  const plannerSaved: SavedChecklists = {
+    items: myndlistFetchedAt ? myndlistTemplates : null,
+    connected: myndlistConfigured,
+    problem: myndlistError,
+    load: () => void fetchMyndlistTemplates(),
+    connect: () => openSettings("integrations", "myndlist"),
+    save: async (name, steps) => {
+      const made = await handleCreateTemplate(name, steps);
+      if (made) toast.success("Saved to your checklists");
+      return !!made;
+    },
   };
 
   return (
-    <div className={modular ? "min-h-screen lg:h-dvh lg:flex lg:flex-col lg:overflow-hidden" : "min-h-screen"} style={{ color: "var(--ink)" }}>
+    <div className="min-h-screen" style={{ color: "var(--ink)" }}>
+      {plannerView && (
+        <PlannerView
+          tasks={tasks}
+          setTasks={setTasks}
+          loading={isLoading}
+          line={[`${greeting}${firstName ? `, ${firstName}` : ""}`, format(new Date(), "EEEE, MMMM d"), ...(weatherSummary ? [`${weatherSummary.temp}°`] : [])].join(" · ")}
+          goals={([["This year", currentYearGoals], ["This month", currentMonthGoals], ["This week", currentWeekGoals]] as const).flatMap(([when, list]) =>
+            list.filter(g => g.status === "active").map(g => ({ id: g._id, title: g.title, icon: g.icon, when, ...(goalTaskCounts.get(g._id) ?? { done: 0, total: 0 }) })))}
+          dark={isDarkMode}
+          bell={bell}
+          account={
+            <UserButton appearance={{ elements: { avatarBox: "w-[44px] h-[44px] rounded-full" } }}>
+              <UserButton.MenuItems>
+                <UserButton.Action label="EisenQ settings" labelIcon={<Settings className="w-4 h-4" />} onClick={() => openSettings("general")} />
+              </UserButton.MenuItems>
+            </UserButton>
+          }
+          routine={[
+            ...todaysChecklistItems.map(i => ({
+              id: i._id, title: i.title, done: isChecklistItemCompletedToday(i), onToggle: () => void handleToggleChecklistItem(i._id),
+            })),
+            ...dueMaintenanceItems.map(m => {
+              const done = isMaintenanceDoneToday(m);
+              const late = maintenanceDaysLate(m);
+              return {
+                id: m._id, title: m.title, done, late: late > 0,
+                note: late > 0 ? `${late} ${late === 1 ? "day" : "days"} late` : hoursLabel(m) || undefined,
+                // Marking one done sets its next date, so there's nothing to untick.
+                ...(done ? {} : { onToggle: () => void handleMarkMaintenanceDone(m._id) }),
+              };
+            }),
+          ]}
+          missed={carriedChecklistItems.map(({ item, missed }) => ({
+            id: item._id, title: item.title, note: missedLabel(missed, todayStr),
+            onDone: () => void handleResolveMissed(item, missed.at(-1)!, "complete"),
+            onDismiss: () => void handleResolveMissed(item, missed.at(-1)!, "dismiss"),
+          }))}
+          payments={{
+            problem: !!paymentsError,
+            summary: paymentsSummary && {
+              day: paymentsDateIsToday ? "Today" : format(parseYmd(paymentsDate), "EEE, MMM d"),
+              due: fmtMoney(paymentsSummary.totalDue),
+              count: paymentsSummary.count,
+              income: fmtMoney(paymentsSummary.income),
+              dayEnds: `${paymentsSummary.dayEnds >= 0 ? "+" : "−"}${fmtMoney(paymentsSummary.dayEnds)}`,
+              good: paymentsSummary.dayEnds >= 0,
+            },
+            onRetry: () => void fetchPaymentsDue(paymentsDate),
+            onOpen: () => setPaymentsDrawerOpen(true),
+          }}
+          feeds={icalFeeds.length}
+          socle={socleOffer.connected ? socleBusyAnswer : null}
+          saved={plannerSaved}
+          request={plannerRequest}
+          onTheme={toggleTheme}
+          onSearch={openSearch}
+          onAdd={openModalForQuadrant}
+          onGoals={() => setIsGoalsExpanded(true)}
+          onRoutine={() => setRoutineDrawerOpen(true)}
+          onAddCalendar={() => openSettings("integrations", "calendar")}
+          onToggleComplete={handleToggleComplete}
+          onDelete={handleDeleteTask}
+        />
+      )}
       {/* ===== Masthead ===== */}
-      <div className={modular ? "px-4 md:px-6 pt-4 md:pt-5 lg:shrink-0" : "mx-auto max-w-[1320px] px-5 md:px-10 pt-6 md:pt-8"}>
+      {!plannerView && (
+      <div className="mx-auto max-w-[1320px] px-5 md:px-10 pt-6 md:pt-8">
         {/* top bar */}
-        <div className={modular ? "flex flex-wrap items-center justify-between gap-4 mb-4" : "flex flex-wrap items-center justify-between gap-4 mb-7"}>
-          <div className={modular ? "flex flex-wrap items-baseline gap-x-4 gap-y-1" : "flex items-baseline gap-4"}>
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-7">
+          <div className="flex items-baseline gap-4">
             <span style={{ fontFamily: "var(--font-serif)" }} className="text-[28px] font-medium leading-none">EisenQ</span>
-            {modular ? (
-              <>
-                <span style={{ fontFamily: "var(--font-serif)" }} className="text-[20px] leading-none">{greeting}{firstName ? `, ${firstName}` : ""}.</span>
-                <span className="text-[13px]" style={{ color: "var(--muted5)" }}>{format(new Date(), "EEEE, MMMM d")}</span>
-                <Link href="/dashboard" className="text-[12px] font-semibold" style={{ color: "var(--accent)" }}>Classic view ›</Link>
-              </>
-            ) : (
-              <span className="text-[12px] tracking-[0.14em] uppercase" style={{ color: "var(--muted)" }}>Decide &amp; Do</span>
-            )}
+            <span className="text-[12px] tracking-[0.14em] uppercase" style={{ color: "var(--muted)" }}>Decide &amp; Do</span>
           </div>
           <div className="flex flex-wrap items-center gap-3 flex-1 md:flex-none justify-end">
             <button
-              onClick={() => { setSearchOpen(true); void fetchMyndlistTemplates(); }}
+              onClick={openSearch}
               className="searchbar flex items-center gap-2 flex-1 min-w-[200px] md:flex-none md:w-[280px] px-4 py-[9px] rounded-[11px] text-left cursor-text"
               style={{ background: "var(--drawer)", border: "1px solid var(--field-bd)" }}
             >
@@ -4776,30 +4352,18 @@ export default function HomePage() {
                 </span>
               )}
             </button>
+            <Link href="/v2" className="flex items-center gap-2 h-[38px] px-4 rounded-[11px] text-[13px] font-semibold whitespace-nowrap hover:brightness-95"
+              style={{ background: "var(--btn-primary)", color: "var(--btn-fg)" }}>
+              <CalendarClock className="w-4 h-4" />
+              Planner view
+            </Link>
             <div className="flex gap-1">
               {anthropicKey.configured && (
                 <button className="navbtn" onClick={() => setIsAssistantOpen(true)} title="Assistant">
                   <Sparkles className="w-[17px] h-[17px]" />
                 </button>
               )}
-              {notifApi && (
-                // Socle's bell (src/vendor/socle-bell, never edited here): EisenQ's
-                // reminders, plus the notices sent through Socle in live mode, in
-                // EisenQ's own look and words (notifications-bell-theme.ts).
-                <SocleBell
-                  sessionUrl={notifMode === "live" ? "/api/notifications/bell-session" : null}
-                  reminders={notifApi}
-                  refreshKey={notifRefreshKey}
-                  onOpen={openNotificationTarget}
-                  onMarkDone={(target) => { if (target.type !== "task") return; const t = tasks.find(x => x._id === target.id); if (t && t.status !== "completed") void handleToggleComplete(t); }}
-                  markDoneTypes={BELL_MARK_DONE_TYPES}
-                  onOpenSettings={() => openSettings("notifications")}
-                  onOpenChange={(open) => { if (open) refreshBellFooter(); }}
-                  footer={bellFooter}
-                  appearance={BELL_APPEARANCE}
-                  labels={BELL_LABELS}
-                />
-              )}
+              {bell}
               <button className="navbtn" onClick={() => setIsCalendarDrawerOpen(true)} title="Today's calendar">
                 <CalendarDays className="w-[17px] h-[17px]" />
               </button>
@@ -4810,11 +4374,7 @@ export default function HomePage() {
                 style={{ fontFamily: "var(--font-serif)", fontStyle: "italic", fontSize: "18px" }}>
                 i
               </button>
-              <button className="navbtn" onClick={() => {
-                const newValue = !isDarkMode;
-                setDarkMode(newValue);
-                localStorage.setItem("eisenq-dark-mode", String(newValue));
-              }} title="Toggle theme">
+              <button className="navbtn" onClick={toggleTheme} title="Toggle theme">
                 {isDarkMode ? <Sun className="w-[17px] h-[17px]" /> : <Moon className="w-[17px] h-[17px]" />}
               </button>
               <button className="navbtn" onClick={() => openSettings("general")} title="Settings">
@@ -4828,8 +4388,94 @@ export default function HomePage() {
         </div>
 
         {/* greeting + weather line + this week's focus */}
-        {!modular && greetingBlock}
+        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-5 md:gap-10 mb-[22px] pb-[22px]"
+          style={{ borderBottom: "1px solid var(--line)" }}>
+          <div>
+            <div style={{ fontFamily: "var(--font-serif)" }} className="text-[27px] md:text-[34px] font-normal leading-[1.1]">
+              {greeting}{firstName ? `, ${firstName}` : ""}.
+            </div>
+            <div className="text-[14px] mt-1.5" style={{ color: "var(--muted)" }}>
+              {format(new Date(), "EEEE, MMMM d")} · here&apos;s what deserves your attention today.
+            </div>
+            {weatherSummary && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-3 text-[13px]" style={{ color: "var(--muted5)" }}>
+                <span className="flex items-center gap-1.5">
+                  <Cloud className="w-[15px] h-[15px]" />
+                  <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[17px] leading-none">
+                    {weatherSummary.temp}°
+                  </span>
+                  {weatherSummary.label} · feels {weatherSummary.feels}°
+                </span>
+                {clothingSuggestion && (
+                  <>
+                    <span className="w-[3px] h-[3px] rounded-full" style={{ background: "var(--muted6)" }} />
+                    <span>
+                      <span className="text-[10px] tracking-[0.1em] uppercase" style={{ color: "var(--muted2)" }}>Wear</span>
+                      &nbsp;&nbsp;{clothingSuggestion}
+                    </span>
+                  </>
+                )}
+                <span className="w-[3px] h-[3px] rounded-full" style={{ background: "var(--muted6)" }} />
+                <span className="flex items-center gap-1.5"><MapPin className="w-[13px] h-[13px]" />{weatherLocation}</span>
+              </div>
+            )}
+          </div>
+          {/* in focus — active goals across all periods */}
+          <div className="md:text-right md:shrink-0 md:pt-2 md:min-w-[240px]">
+            <div className="text-[10px] tracking-[0.14em] uppercase mb-[9px]" style={{ color: "var(--muted2)" }}>In focus</div>
+            {focusGoals.length > 0 ? (
+              <div className="flex flex-col gap-[13px]">
+                {focusGoals.map((goal) => {
+                  const counts = goalTaskCounts.get(goal._id);
+                  return (
+                    <div key={goal._id} onClick={() => setIsGoalsExpanded(true)} className="cursor-pointer">
+                      <div className="flex items-baseline gap-2 md:justify-end">
+                        <span className="text-[9px] tracking-[0.1em] uppercase shrink-0" style={{ color: "var(--muted3)" }}>{goalTagLabel(goal)}</span>
+                        <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[17px] leading-[1.2]">{goal.title}</span>
+                      </div>
+                      {counts && counts.total > 0 && (
+                        <div className="flex items-center gap-2 md:justify-end mt-[6px]">
+                          <div className="w-[80px] h-[4px] rounded-full overflow-hidden" style={{ background: "var(--line3)" }}>
+                            <div className="h-full" style={{ width: `${(counts.done / counts.total) * 100}%`, background: "var(--pill-active)" }} />
+                          </div>
+                          <span className="text-[11px]" style={{ color: "var(--muted)" }}>{counts.done} / {counts.total}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                <div className="flex items-center gap-3 md:justify-end">
+                  {focusMoreCount > 0 && (
+                    <button onClick={() => setIsGoalsExpanded(true)} className="text-[12px] font-semibold" style={{ color: "var(--accent)" }}>
+                      +{focusMoreCount} more
+                    </button>
+                  )}
+                  <button onClick={() => { setShowUnfinishedGoals(false); setIsGoalsExpanded(true); }}
+                    className="text-[12px] font-semibold inline-flex items-center gap-1.5" style={{ color: "var(--accent)" }}>
+                    Manage goals ›
+                    {pastUnfinishedGoals.length > 0 && (
+                      <span className="text-[10px] rounded-full px-[6px] py-px" style={{ background: "var(--chip)", color: "var(--muted5)" }}>
+                        {pastUnfinishedGoals.length} unfinished
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div onClick={() => setIsGoalsExpanded(true)} style={{ fontFamily: "var(--font-serif)", color: "var(--muted3)" }}
+                  className="text-[19px] leading-[1.25] cursor-pointer">
+                  No goal set yet
+                </div>
+                <button onClick={() => setIsGoalsExpanded(true)} className="inline-block mt-[9px] text-[12.5px] font-semibold" style={{ color: "var(--accent)" }}>
+                  + Add a focus ›
+                </button>
+              </>
+            )}
+          </div>
+        </div>
       </div>
+      )}
 
       {/* Calendar Planning Drawer */}
       <AssistantPanel
@@ -5135,7 +4781,7 @@ export default function HomePage() {
                     <PlanningGrid
                       days={Array.from({ length: gridDays }, (_, i) => addDays(startOfDay(selectedDate), i))}
                       events={plannerEvents}
-                      tasks={tasks}
+                      tasks={calendarTasks}
                       goals={goals}
                       loading={(planningLoading && icalFeeds.length > 0) || socleBusy.loading}
                       cantTell={socleOffer.connected ? plannerCantTell : undefined}
@@ -5711,19 +5357,354 @@ export default function HomePage() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Modular layout only: PanelRow and Panel render just their children on /dashboard. */}
-      <PanelRow modular={modular} order={panels.order} onMove={panels.move}>
-      {!modular && todaySections}
-      <Panel id="matrix" modular={modular} open={panels.open.matrix} title="Priority Matrix" onHide={() => void togglePanel("matrix")} className="lg:flex-1"
-        drawer={{ open: taskOpen, slotRef: setTaskSlot }}
-        actions={<QuadrantFilter items={MATRIX_ORDER.map((q) => ({ id: q, label: MATRIX_META[q].name, color: MATRIX_META[q].color }))}
-          hidden={quadrantFilter.hidden} onToggle={quadrantFilter.toggle} />}>
-      {modular && !taskOpen && greetingBlock}
+      {!plannerView && (<>
+      {/* ===== Today (routine + schedule) ===== */}
+      <div className="mx-auto max-w-[1320px] px-5 md:px-10 mb-[22px]">
+        <div className="flex flex-wrap items-baseline gap-3 mt-1 mb-4">
+          <span style={{ fontFamily: "var(--font-serif)" }} className="text-[23px] md:text-[26px]">Today</span>
+          <span className="text-[13px]" style={{ color: "var(--muted)" }}>your routine and what&apos;s on the calendar</span>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-[22px]">
+          {/* Today's routine */}
+          <div className="rounded-2xl min-w-0" style={{ background: "var(--card)", border: "1px solid var(--card-bd)", padding: "22px 24px" }}>
+            <div className="flex items-baseline justify-between mb-3">
+              <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[20px]">Today&apos;s routine</span>
+              <button onClick={() => setRoutineDrawerOpen(true)} className="text-[12px]" style={{ color: "var(--accent)" }}>Manage ›</button>
+            </div>
+            {routineTotal === 0 ? (
+              <div className="py-1">
+                <div className="text-[14px]" style={{ color: "var(--ink3)" }}>No routine yet.</div>
+                <div className="text-[12.5px] mt-1 mb-3" style={{ color: "var(--muted)" }}>Add the small daily things you want to stay on top of.</div>
+                <button onClick={() => setRoutineDrawerOpen(true)} className="text-[12.5px] font-semibold" style={{ color: "var(--accent)" }}>+ Build your routine</button>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-3 mb-[22px]">
+                  <div className="flex-1 h-[6px] rounded-full overflow-hidden" style={{ background: "var(--line3)" }}>
+                    <div className="h-full rounded-full" style={{ width: `${routineTotal ? (routineDone / routineTotal) * 100 : 0}%`, background: "var(--pill-active)" }} />
+                  </div>
+                  <span className="text-[12px] whitespace-nowrap" style={{ color: "var(--muted)" }}>{routineDone} of {routineTotal} done</span>
+                </div>
+                {/* Split into two explicit columns so the sequence runs down the
+                    first column before continuing in the second, rather than
+                    zig-zagging across rows. */}
+                {(() => {
+                  const chip = (text: string, tone: "muted" | "late" = "muted", title?: string) => (
+                    <span title={title} className="text-[10px] px-[7px] py-px rounded-[5px] shrink-0 whitespace-nowrap"
+                      style={tone === "late" ? { color: "var(--tag-fg)", background: "var(--tag-bg)" } : { color: "var(--muted5)", background: "var(--chip)" }}>
+                      {text}
+                    </span>
+                  );
+                  // Scheduled time if it's on the schedule, else a calendar button on hover.
+                  const scheduleControl = (ref: RoutineRef, title: string, at?: string) => {
+                    const linked = linkedRoutineTask(ref.kind, ref.itemId, ref.date);
+                    if (linked?.dueDate && linked.status !== "completed") {
+                      const due = new Date(linked.dueDate);
+                      return (
+                        <button onClick={() => openRoutineScheduler(ref, title, at)} title="On your schedule — click to move it"
+                          className="flex items-center gap-1 text-[10px] px-[7px] py-px rounded-[5px] shrink-0 whitespace-nowrap"
+                          style={{ color: "var(--accent)", background: "var(--chip)" }}>
+                          <CalendarClock className="w-[11px] h-[11px]" />
+                          {format(due, todayStr === format(due, "yyyy-MM-dd") ? "h:mm a" : "EEE h:mm a")}
+                        </button>
+                      );
+                    }
+                    return (
+                      <button onClick={() => openRoutineScheduler(ref, title, at)} title="Put it on your schedule"
+                        className="shrink-0 p-0.5 rounded opacity-50 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                        style={{ color: "var(--muted2)" }}>
+                        <CalendarPlus className="w-[13px] h-[13px]" />
+                      </button>
+                    );
+                  };
+                  // Step progress of this occurrence's run; opens its checklist.
+                  const runChip = (ref: RoutineRef) => {
+                    const run = linkedRoutineTask(ref.kind, ref.itemId, ref.date);
+                    if (!run?.checklists?.length) return null;
+                    const p = run.checklists.reduce((acc, c) => {
+                      const sp = stepProgress(c.steps);
+                      return { done: acc.done + sp.done + sp.optionalDone, total: acc.total + sp.total + sp.optionalTotal };
+                    }, { done: 0, total: 0 });
+                    const finished = run.status === "completed" || (p.total > 0 && p.done === p.total);
+                    return (
+                      <button onClick={() => void openTaskForEdit(run)} title={`Open ${run.checklists.map(c => c.name).join(", ")}`}
+                        className="flex items-center gap-1 text-[10px] px-[7px] py-px rounded-[5px] shrink-0 whitespace-nowrap tabular-nums"
+                        style={{ color: finished ? "var(--muted5)" : "var(--accent)", background: "var(--chip)" }}>
+                        <ListChecks className="w-[11px] h-[11px]" />
+                        {p.done}/{p.total}
+                      </button>
+                    );
+                  };
+                  const schedulerPanel = (ref: RoutineRef) => {
+                    const r = routineSchedule;
+                    if (!r || r.kind !== ref.kind || r.itemId !== ref.itemId || r.date !== ref.date) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 mt-2 ml-[25px] rounded-[10px]" style={{ padding: "8px 10px", background: "var(--form-bg)", border: "1px solid var(--form-bd)" }}>
+                        <input type="datetime-local" value={r.value} autoFocus
+                          onChange={(e) => setRoutineSchedule(prev => prev ? { ...prev, value: e.target.value } : prev)}
+                          onKeyDown={(e) => { if (e.key === "Enter") void handleSaveRoutineSchedule(); if (e.key === "Escape") setRoutineSchedule(null); }}
+                          className="text-[12.5px] rounded-[8px] outline-none" style={{ padding: "5px 8px", background: "var(--field)", border: "1px solid var(--field-bd)", color: "var(--ink)", colorScheme: "inherit" }} />
+                        <button onClick={() => void handleSaveRoutineSchedule()} disabled={!r.value}
+                          className="text-[12px] font-semibold rounded-[8px] disabled:opacity-50" style={{ padding: "5px 12px", color: "var(--btn-fg)", background: "var(--btn-primary)" }}>
+                          {r.taskId ? "Move" : "Schedule"}
+                        </button>
+                        {r.taskId && (
+                          <button onClick={() => void handleUnscheduleRoutine(r.taskId!)} className="text-[12px]" style={{ color: "var(--tag-fg)" }}>Unschedule</button>
+                        )}
+                        <button onClick={() => setRoutineSchedule(null)} className="text-[12px]" style={{ color: "var(--muted)" }}>Cancel</button>
+                      </div>
+                    );
+                  };
+                  // Carried over from earlier days: done late, or let go. Kept out of
+                  // today's list so a glance shows what to do now; they live in
+                  // the "Catch up" line below instead.
+                  const missedRows = carriedChecklistItems.map(({ item, missed }) => {
+                      const latest = missed[0]!;
+                      const ref: RoutineRef = { kind: "checklist", itemId: item._id, date: latest };
+                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek, item.everyWeeks) : "Daily";
+                      return (
+                        <div key={`missed-${item._id}`} className="group flex flex-col">
+                          <div className="flex items-start gap-[10px]">
+                            <span className="w-[15px] shrink-0" />
+                            <span className="qcheck mt-[2px]" title="Done — mark it caught up" onClick={() => void handleResolveMissed(item, latest, "complete")} />
+                            <div className={ROW_BODY}>
+                            <span className={ROW_TITLE} style={{ color: "var(--ink2)" }}>{item.title}</span>
+                            {item.description && renderDescriptionInfo(item.title, item.description)}
+                            {chip(missedLabel(missed, todayStr), "muted", missed.length > 1 ? `Missed ${missed.map(d => relativeDayLabel(d, todayStr)).join(", ")}` : undefined)}
+                            {cadence && chip(`↻ ${cadence}`)}
+                            {runChip(ref)}
+                            {scheduleControl(ref, item.title)}
+                            <button onClick={() => void handleResolveMissed(item, latest, "dismiss")} title="Let it go — stop carrying it"
+                              className="shrink-0 p-0.5 rounded opacity-50 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                              style={{ color: "var(--muted2)" }}>
+                              <X className="w-[13px] h-[13px]" />
+                            </button>
+                            </div>
+                          </div>
+                          {schedulerPanel(ref)}
+                        </div>
+                      );
+                    });
+                  const rows = [
+                    ...todaysChecklistItems.map((item, idx) => {
+                      const done = isChecklistItemCompletedToday(item);
+                      const ref: RoutineRef = { kind: "checklist", itemId: item._id, date: todayStr };
+                      const cadence = item.frequency === "weekly" ? weeklyLabel(item.daysOfWeek, item.everyWeeks) : null;
+                      // Daily items don't carry over; a quiet count of recent misses instead.
+                      const recentMisses = item.frequency === "daily" && !carriesOver(item)
+                        ? missedDates({ ...item, caughtUpThrough: undefined }, todayStr, 7).length : 0;
+                      return (
+                        <div key={item._id} className="group flex flex-col">
+                          <div className="flex items-start gap-[10px]">
+                            <span className="text-[11px] tabular-nums w-[15px] text-right shrink-0 mt-[3px]" style={{ color: "var(--muted4)" }}>{idx + 1}</span>
+                            <span className={cn("qcheck mt-[2px]", done && "checked")} onClick={() => void handleToggleChecklistItem(item._id)} />
+                            <div className={ROW_BODY}>
+                            <span className={ROW_TITLE} style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{item.title}</span>
+                            {item.description && renderDescriptionInfo(item.title, item.description)}
+                            {!done && (item.dueTime ?? item.startTime) && (pastDueTime({ intervalDays: 1, nextDueDate: todayStr, dueTime: item.dueTime }, todayStr, format(new Date(), "HH:mm"))
+                              ? chip(`Missed ${hoursLabel({ dueTime: item.dueTime }).replace("by ", "")}`, "late")
+                              : chip(hoursLabel(item)))}
+                            {cadence && chip(`↻ ${cadence}`, undefined, item.season ? `Active ${seasonLabel(item.season)}` : undefined)}
+                            {recentMisses > 0 && (
+                              <span className="text-[10.5px] shrink-0 whitespace-nowrap" style={{ color: "var(--muted4)" }} title="Days missed in the last week">
+                                {7 - recentMisses}/7
+                              </span>
+                            )}
+                            {runChip(ref)}
+                            {!done && scheduleControl(ref, item.title, item.startTime ?? item.dueTime)}
+                            </div>
+                          </div>
+                          {schedulerPanel(ref)}
+                        </div>
+                      );
+                    }),
+                    ...dueMaintenanceItems.map((m) => {
+                      const done = isMaintenanceDoneToday(m);
+                      const late = !done && maintenanceDaysLate(m) > 0;
+                      const ref: RoutineRef = { kind: "maintenance", itemId: m._id, date: m.nextDueDate };
+                      return (
+                        <div key={m._id} className="group flex flex-col">
+                          <div className="flex items-start gap-[10px]">
+                            <span className="w-[15px] shrink-0" />
+                            <span className={cn("qcheck mt-[2px]", done && "checked")} onClick={() => { if (!done) void handleMarkMaintenanceDone(m._id); }} />
+                            <div className={ROW_BODY}>
+                            <span className={ROW_TITLE} style={{ color: done ? "var(--strike)" : "var(--ink2)", textDecoration: done ? "line-through" : undefined }}>{m.title}</span>
+                            {m.description && renderDescriptionInfo(m.title, m.description)}
+                            {!done && (late
+                              ? chip(`Late${maintenanceDaysLate(m) > 1 ? ` ${maintenanceDaysLate(m)}d` : ""}`, "late")
+                              : pastDueTime(m, todayStr, format(new Date(), "HH:mm"))
+                                ? chip(`Missed ${hoursLabel({ dueTime: m.dueTime }).replace("by ", "")}`, "late")
+                                : chip(m.dueTime || m.startTime ? `Today ${hoursLabel(m)}` : "Due today"))}
+                            {chip(`↻ ${hasWeekdays(m) ? weekdaysLabel(m.daysOfWeek!) : intervalLabel(m.intervalDays)}`, "muted", [m.season ? `Active ${seasonLabel(m.season)}` : "", m.lastCompletedDate ? `Last done ${m.lastCompletedDate}` : ""].filter(Boolean).join(" · ") || undefined)}
+                            {runChip(ref)}
+                            {!done && scheduleControl(ref, m.title, m.startTime ?? m.dueTime)}
+                            </div>
+                          </div>
+                          {schedulerPanel(ref)}
+                        </div>
+                      );
+                    }),
+                  ];
+                  const half = Math.ceil(rows.length / 2);
+                  const missedCount = carriedChecklistItems.length;
+                  return (
+                    <>
+                    {rows.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-[18px]">
+                      <div className="flex flex-col gap-[18px] min-w-0">{rows.slice(0, half)}</div>
+                      {rows.length > half && (
+                        <div className="flex flex-col gap-[18px] min-w-0">{rows.slice(half)}</div>
+                      )}
+                    </div>
+                    )}
+                    {missedCount > 0 && (
+                      <div className={rows.length > 0 ? "mt-[22px] pt-[14px]" : ""} style={rows.length > 0 ? { borderTop: "1px solid var(--line2)" } : undefined}>
+                        <button onClick={() => setCatchUpOpen(v => !v)} aria-expanded={catchUpOpen}
+                          className="w-full flex items-center gap-2 text-left min-w-0">
+                          <span className="w-[6px] h-[6px] rounded-full shrink-0" style={{ background: "var(--tag-fg)" }} />
+                          <span className="text-[12.5px] font-semibold shrink-0" style={{ color: "var(--ink3)" }}>Catch up</span>
+                          <span className="text-[12px] shrink-0 tabular-nums" style={{ color: "var(--muted)" }}>· {missedCount} missed</span>
+                          {!catchUpOpen && (
+                            <span className="text-[12px] truncate min-w-0 hidden sm:inline" style={{ color: "var(--muted4)" }}>
+                              {carriedChecklistItems.map(c => c.item.title).join(", ")}
+                            </span>
+                          )}
+                          <span className="ml-auto text-[12px] shrink-0" style={{ color: "var(--accent)" }}>{catchUpOpen ? "Hide" : "Show ›"}</span>
+                        </button>
+                        {catchUpOpen && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-[14px] mt-[14px]">
+                            {missedRows}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    </>
+                  );
+                })()}
+              </>
+            )}
+          </div>
+          {/* Today's schedule */}
+          <div className="rounded-2xl overflow-hidden" style={{ background: "var(--card)", border: "1px solid var(--card-bd)" }}>
+            <div style={{ padding: "22px 24px" }}>
+              <div className="flex items-baseline justify-between mb-3">
+                <span style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }} className="text-[17px]">Today&apos;s schedule</span>
+                <button onClick={() => setIsCalendarDrawerOpen(true)} className="text-[12px]" style={{ color: "var(--accent)" }}>Open ›</button>
+              </div>
+              {todaysScheduleItems.length === 0 ? (
+                <div className="pt-1">
+                  <div className="text-[13.5px]" style={{ color: "var(--ink3)" }}>
+                    {socleOffer.connected && socleBusy.loading ? "Asking Socle…" : "Nothing scheduled today."}
+                  </div>
+                  <div className="text-[12px] mt-1" style={{ color: "var(--muted)" }}>
+                    {socleOffer.connected
+                      ? socleBusy.trouble ?? "Nothing else from Socle for the rest of today."
+                      : "Add a task with a time, or connect a calendar in settings."}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-0.5">
+                  {todaysScheduleItems.map((item) => {
+                    if (item.kind === "task") {
+                      const t = item.task;
+                      const doFirst = t.quadrant === "urgent-important";
+                      return (
+                        <div key={`task-${t._id}`} className="flex gap-3 cursor-pointer" onClick={() => void openTaskForEdit(tasks.find(x => x._id === t._id) ?? t)}>
+                          <span className="text-[11px] w-[52px] text-right pt-0.5 shrink-0" style={{ color: "var(--muted2)" }}>{t.dueDate ? format(new Date(t.dueDate), "h:mm") : ""}</span>
+                          <div className="flex-1 pb-3 pl-[14px] ml-0.5" style={{ borderLeft: `2px solid ${doFirst ? "var(--q-do-first)" : "var(--form-bd)"}` }}>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[13.5px]" style={t.status === "completed" ? { color: "var(--strike)", textDecoration: "line-through" } : { color: "var(--ink)" }}>{t.title}</span>
+                              {doFirst && <span className="text-[10px] px-[7px] py-px rounded-[5px]" style={{ color: "var(--tag-fg)", background: "var(--tag-bg)" }}>Do First</span>}
+                            </div>
+                            <div className="text-[11.5px]" style={{ color: "var(--muted)" }}>
+                              {t.dueDate ? format(new Date(t.dueDate), "h:mm a") : ""}{t.duration ? ` · ${t.duration} min` : ""}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+                    const ev = item.event;
+                    // Socle is asked from now on: a block it cut at that time is under way.
+                    const underway = !ev.allDay && new Date(ev.start).getTime() <= Date.now() && new Date(ev.end).getTime() > Date.now();
+                    return (
+                      <div key={`event-${ev.id}`} className="flex gap-3">
+                        <span className="text-[11px] w-[52px] text-right pt-0.5 shrink-0" style={{ color: "var(--muted2)" }}>
+                          {ev.allDay ? "all day" : underway ? "now" : format(new Date(ev.start), "h:mm")}
+                        </span>
+                        <div className="flex-1 pb-3 pl-[14px] ml-0.5" style={{ borderLeft: "2px solid var(--form-bd)" }}>
+                          <div className="text-[13.5px]" style={{ color: "var(--ink2)" }}>{ev.title}</div>
+                          <div className="text-[11.5px]" style={{ color: "var(--muted)" }}>
+                            {ev.allDay ? ev.calendar : `${format(new Date(ev.start), "h:mm a")}–${format(new Date(ev.end), "h:mm a")} · ${ev.calendar}`}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {socleOffer.connected && socleBusy.trouble && (
+                    <div role="alert" className="flex items-center gap-1.5 pt-1 text-[11.5px]" style={{ color: "var(--muted)" }}>
+                      <AlertCircle className="w-3 h-3" />
+                      {socleBusy.trouble}
+                    </div>
+                  )}
+                  {calendarFeedError && (
+                    <div className="flex items-center gap-1.5 pt-1 text-[11.5px]" style={{ color: "var(--muted)" }}>
+                      <AlertCircle className="w-3 h-3" />
+                      A calendar feed couldn&apos;t be loaded — check its URL in settings.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+      {/* Payments load failure — otherwise invisible */}
+      {paymentsError && (
+        <div className="mx-auto max-w-[1320px] px-5 md:px-10 mb-1">
+          <div className="flex items-center gap-2 px-1 text-[12.5px]" style={{ color: "var(--muted)" }}>
+            <AlertCircle className="w-3.5 h-3.5" />
+            Couldn&apos;t load payments
+            <button onClick={() => void fetchPaymentsDue(paymentsDate)} className="font-semibold" style={{ color: "var(--accent)" }}>Retry</button>
+          </div>
+        </div>
+      )}
+
+      {/* ===== Payments due bar ===== */}
+      {paymentsSummary && (
+        <div className="mx-auto max-w-[1320px] px-5 md:px-10 mb-1">
+          {paymentsSummary.hasDue ? (
+            <div onClick={() => setPaymentsDrawerOpen(true)}
+              className="flex flex-wrap items-center justify-between gap-x-[22px] gap-y-[14px] rounded-[14px] px-[22px] py-[15px] cursor-pointer"
+              style={{ background: "var(--card)", border: "1px solid var(--card-bd)" }}>
+              <div className="flex items-center gap-[13px]">
+                <span className="text-[11px] tracking-[0.12em] uppercase" style={{ color: "var(--muted2)" }}>Payments due</span>
+                {renderPaymentsDateNav()}
+                <span className="w-[13px] h-[13px] rounded-full shrink-0" style={{ border: "1.5px solid var(--accent)" }} />
+                <span className="text-[15px] font-semibold" style={{ color: "var(--ink)" }}>{fmtMoney(paymentsSummary.totalDue)}</span>
+                <span className="text-[12px]" style={{ color: "var(--muted)" }}>· {paymentsSummary.count} payment{paymentsSummary.count === 1 ? "" : "s"}</span>
+              </div>
+              <div className="flex items-center gap-5 text-[12.5px]" style={{ color: "var(--muted)" }}>
+                <span>Income <span style={{ color: "var(--ink3)" }}>{fmtMoney(paymentsSummary.income)}</span></span>
+                <span>Day ends <span className="font-semibold" style={{ color: paymentsSummary.dayEnds >= 0 ? "#16a34a" : "var(--tag-fg)" }}>
+                  {paymentsSummary.dayEnds >= 0 ? "+" : "−"}{fmtMoney(paymentsSummary.dayEnds)}
+                </span></span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-[10px] px-1 pt-1.5 pb-0.5 text-[12.5px]" style={{ color: "var(--muted)" }}>
+              <span className="w-[15px] h-[15px] rounded-full flex items-center justify-center text-[9px]" style={{ border: "1.5px solid var(--accent)", color: "var(--accent)" }}>✓</span>
+              {renderPaymentsDateNav()}
+              Nothing due{paymentsDateIsToday ? " today" : ""} — day ends <span className="font-semibold" style={{ color: "var(--ink3)" }}>+{fmtMoney(paymentsSummary.income)}</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ===== Priority Matrix (hero) ===== */}
-      <div className={modular ? "" : "mx-auto max-w-[1320px] px-5 md:px-10 pb-16"}>
-        <div className={modular ? cn("flex flex-wrap items-baseline gap-3", searchQuery.trim() ? "mb-3" : "hidden") : "flex flex-wrap items-baseline gap-3 mt-2 mb-[18px]"}>
-          {!modular && <span style={{ fontFamily: "var(--font-serif)" }} className="text-[23px] md:text-[26px]">Priority Matrix</span>}
-          {!modular && <span className="text-[13px]" style={{ color: "var(--muted)" }}>four quadrants, one clear next move each</span>}
+      <div className="mx-auto max-w-[1320px] px-5 md:px-10 pb-16">
+        <div className="flex flex-wrap items-baseline gap-3 mt-2 mb-[18px]">
+          <span style={{ fontFamily: "var(--font-serif)" }} className="text-[23px] md:text-[26px]">Priority Matrix</span>
+          <span className="text-[13px]" style={{ color: "var(--muted)" }}>four quadrants, one clear next move each</span>
           {searchQuery.trim() && (
             <span className="text-[13px] inline-flex items-center gap-2 rounded-[8px]" style={{ padding: "3px 10px", background: "var(--chip)", color: "var(--ink2)" }}>
               Filtered by “{searchQuery.trim()}”
@@ -5732,7 +5713,7 @@ export default function HomePage() {
           )}
         </div>
         {isLoading ? (
-          <div className={matrixGridCls}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-[22px]">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="rounded-2xl min-h-[300px]"
                 style={{ background: "var(--surface)", border: "1px solid var(--surface-bd)", boxShadow: "0 14px 34px -20px rgba(70,55,30,0.45)", padding: "18px 22px" }}>
@@ -5745,8 +5726,8 @@ export default function HomePage() {
             ))}
           </div>
         ) : (
-          <div className={matrixGridCls}>
-            {visibleQuadrants.map((quadrant) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-[22px]">
+            {MATRIX_ORDER.map((quadrant) => {
               // While a search filters the matrix, an empty quadrant means "no
               // match", not "nothing to do"; say so rather than the calm default.
               const meta = searchQuery.trim()
@@ -5800,8 +5781,7 @@ export default function HomePage() {
                             </div>
                           </div>
                         ) : (
-                        <div style={{ borderLeft: `2px solid ${meta.color}`, paddingLeft: 14,
-                          ...(taskOpen && editingTask?._id === nextAction._id ? { background: "var(--chip)", boxShadow: "6px 0 0 6px var(--chip)", borderRadius: "0 6px 6px 0" } : {}) }}>
+                        <div style={{ borderLeft: `2px solid ${meta.color}`, paddingLeft: 14 }}>
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] tracking-[0.1em] uppercase" style={{ color: "var(--muted3)" }}>{meta.nextLabel}</span>
                             <button onClick={() => handleDemoteNextAction(quadrant)} title="Demote — leave no next action"
@@ -5896,7 +5876,7 @@ export default function HomePage() {
                                     <span className="flex-1 h-px" style={{ background: "var(--line2)" }} />
                                   </div>
                                 )}
-                                <SortableTaskRow id={t._id} disabled={!draggable} selected={taskOpen && editingTask?._id === t._id}>
+                                <SortableTaskRow id={t._id} disabled={!draggable}>
                                 {(handle) => (<>
                                   <span className={cn("qcheck", t.status === "completed" && "checked")}
                                     style={{ opacity: t.status !== "completed" && checklistGate(t) ? 0.5 : undefined }}
@@ -6032,61 +6012,8 @@ export default function HomePage() {
           </div>
         )}
       </div>
-      </Panel>
-      {modular && (
-        // With a task open the matrix needs the room: the planner gives way on small laptops, Today on more.
-        <Panel id="planner" modular open={panels.open.planner && (!taskOpen || fitsPlannerToo)} title="Planner" onHide={() => void togglePanel("planner")}
-          className={panels.open.matrix ? sidePanelCls : "lg:flex-1"} bodyClassName="lg:flex lg:flex-col">
-          {/* Task Planning's day grid, on the page: the same data and handlers as the drawer.
-              It fills the panel, so the hours are the only thing here that scrolls. */}
-          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
-            <button onClick={() => setSelectedDate(subDays(selectedDate, 1))} aria-label="Previous day" title="Previous day"
-              className="w-10 h-10 flex items-center justify-center rounded-[10px] hover:bg-[var(--hover)]" style={{ color: "var(--ink3)" }}>
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <div className="text-center min-w-0">
-              <div className="text-[14.5px] font-semibold flex items-center justify-center gap-2" style={{ color: "var(--ink)" }}>
-                {format(selectedDate, "EEEE, MMM d")}
-                {(planningLoading || socleBusy.loading) && <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--muted)" }} />}
-              </div>
-              {isToday(selectedDate)
-                ? <span className="text-[12px] font-medium" style={{ color: "var(--accent)" }}>Today</span>
-                : <button onClick={() => setSelectedDate(new Date())} className="text-[12px] font-semibold" style={{ color: "var(--accent)" }}>Back to today</button>}
-            </div>
-            <button onClick={() => setSelectedDate(addDays(selectedDate, 1))} aria-label="Next day" title="Next day"
-              className="w-10 h-10 flex items-center justify-center rounded-[10px] hover:bg-[var(--hover)]" style={{ color: "var(--ink3)" }}>
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-          <div className="rounded-lg lg:flex lg:flex-col lg:flex-1 lg:min-h-0" style={{ background: "var(--card)" }}>
-            <PlanningGrid
-              fill
-              days={[startOfDay(selectedDate)]}
-              events={plannerEvents}
-              tasks={tasks}
-              goals={goals}
-              loading={(planningLoading && icalFeeds.length > 0) || socleBusy.loading}
-              cantTell={socleOffer.connected ? plannerCantTell : undefined}
-              onSchedule={scheduleTaskAt}
-              onOpenTask={openCalendarTaskForEdit}
-              onCreateAt={openCalendarTaskForCreateAt}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mt-[10px] px-1 text-[12px] shrink-0" style={{ color: "var(--muted5)" }}>
-            <span>Click a free slot to plan it · drag a task to move it</span>
-            <button onClick={() => setIsCalendarDrawerOpen(true)} className="font-semibold" style={{ color: "var(--accent)" }}>Week &amp; month ›</button>
-          </div>
-        </Panel>
-      )}
-      {modular && (
-        <Panel id="today" modular open={panels.open.today && (!taskOpen || fitsTodayToo)} title="Today" onHide={() => void togglePanel("today")}
-          className={panels.open.matrix || panels.open.planner ? sidePanelCls : "lg:flex-1"}>
-          {!panels.open.matrix && greetingBlock}
-          {todaySections}
-        </Panel>
-      )}
-      </PanelRow>
-      {modular && <PanelDock open={panels.open} order={panels.order} onToggle={(id) => void togglePanel(id)} />}
+
+      </>)}
 
       {/* ===== Calm Editorial drawers ===== */}
       {(routineDrawerOpen || isGoalsExpanded || paymentsDrawerOpen || myndlistDrawerOpen) && (
@@ -7020,30 +6947,24 @@ export default function HomePage() {
         </>
       )}
 
-      {/* Floating Action Button. The pop-up editor covers it; the docked one would sit under it, so it steps aside. */}
-      {!taskOpen && (
-      <button
+      {/* Floating Action Button */}
+      {!plannerView && <button
         onClick={() => openModalForQuadrant("urgent-important")}
         className="cta fixed bottom-20 right-4 md:bottom-24 md:right-6 p-3 md:p-4 rounded-full shadow-lg transition-colors z-40"
         style={{ background: "var(--btn-primary)", color: "var(--btn-fg)" }}
         title="Add a task"
       >
         <Plus className="w-5 h-5 md:w-6 md:h-6" />
-      </button>
-      )}
+      </button>}
 
-      {/* Task editor: a pop-up, or (modular layout, large screens) a drawer inside the matrix panel. */}
-      {isModalOpen && dockTask(
-        <div className={taskDocked ? "task-drawer flex flex-1 min-w-0 min-h-0" : "fixed inset-0 flex items-center justify-center p-4 z-50"}
-          role={taskDocked ? "complementary" : undefined} aria-label={taskDocked ? "Task details" : undefined}
-          style={taskDocked ? undefined : { background: "var(--overlay)" }}>
-          <div className={taskDocked ? "w-full flex flex-col [&_*]:[scrollbar-width:thin]" : "w-full max-w-[520px] max-h-[90vh] flex flex-col rounded-[18px] overflow-hidden"}
-            style={taskDocked
-              ? { color: "var(--ink)" }
-              : { background: "var(--drawer)", border: "1px solid var(--drawer-bd)", color: "var(--ink)", boxShadow: "0 30px 70px -30px rgba(70,55,30,0.5)" }}>
+      {/* Task editor */}
+      {isModalOpen && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50" style={{ background: "var(--overlay)" }}>
+          <div className="w-full max-w-[520px] max-h-[90vh] flex flex-col rounded-[18px] overflow-hidden"
+            style={{ background: "var(--drawer)", border: "1px solid var(--drawer-bd)", color: "var(--ink)", boxShadow: "0 30px 70px -30px rgba(70,55,30,0.5)" }}>
 
             {/* header */}
-            <div className="flex items-center justify-between shrink-0" style={{ padding: taskDocked ? "11px 16px 11px 24px" : "15px 22px", borderBottom: "1px solid var(--line2)", background: taskDocked ? undefined : "var(--form-bg)" }}>
+            <div className="flex items-center justify-between shrink-0" style={{ padding: "15px 22px", borderBottom: "1px solid var(--line2)", background: "var(--form-bg)" }}>
               <span className="text-[11px] tracking-[0.14em] uppercase" style={{ color: "var(--muted5)" }}>
                 {editingTask ? "Edit task" : "New task"}
                 {editingTask && (() => {
@@ -7100,7 +7021,7 @@ export default function HomePage() {
             </div>
 
             {/* body */}
-            <div className="flex-1 overflow-y-auto" style={{ padding: taskDocked ? "22px max(24px, calc(100% - 784px)) 22px 24px" : "22px" }}>
+            <div className="flex-1 overflow-y-auto" style={{ padding: "22px" }}>
               <input
                 type="text"
                 autoFocus={!editingTask}
@@ -7115,7 +7036,7 @@ export default function HomePage() {
                 onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
                 placeholder="Add a description…"
                 rows={2}
-                className={cn("w-full bg-transparent outline-none text-[14.5px] mt-2 resize-none placeholder:text-[color:var(--muted3)]", taskDocked && "field-sizing-content min-h-11")}
+                className="w-full bg-transparent outline-none text-[14.5px] mt-2 resize-none placeholder:text-[color:var(--muted3)]"
                 style={{ color: "var(--ink3)" }}
               />
 
@@ -7149,7 +7070,7 @@ export default function HomePage() {
                   <DropdownMenu.Trigger asChild>
                     <button className={CHIP_BASE} style={CHIP_SET}>
                       <span className="w-[8px] h-[8px] rounded-[2px] shrink-0" style={{ background: MATRIX_META[formData.quadrant].color }} />
-                      {QUADRANT_SHORT[formData.quadrant]}
+                      {quadrantLabel(formData.quadrant)}
                     </button>
                   </DropdownMenu.Trigger>
                   <DropdownMenu.Portal>
@@ -7158,7 +7079,7 @@ export default function HomePage() {
                         <DropdownMenu.Item key={q} className={MENU_ITEM}
                           onSelect={() => setFormData(prev => ({ ...prev, quadrant: q, priority: q === "urgent-important" ? "high" : prev.priority }))}>
                           <span className="w-[8px] h-[8px] rounded-[2px] shrink-0" style={{ background: MATRIX_META[q].color }} />
-                          {QUADRANT_SHORT[q]}
+                          {quadrantLabel(q)}
                         </DropdownMenu.Item>
                       ))}
                     </DropdownMenu.Content>
@@ -7625,7 +7546,7 @@ export default function HomePage() {
             </div>
 
             {/* footer */}
-            <div className="flex items-center justify-between gap-3 shrink-0" style={{ padding: taskDocked ? "12px 24px" : "13px 22px", borderTop: "1px solid var(--line2)", background: taskDocked ? undefined : "var(--form-bg)" }}>
+            <div className="flex items-center justify-between gap-3 shrink-0" style={{ padding: "13px 22px", borderTop: "1px solid var(--line2)", background: "var(--form-bg)" }}>
               {editingTask ? (
                 <div className="flex items-center gap-4">
                   <button onClick={() => void (async () => {
@@ -8285,9 +8206,8 @@ export default function HomePage() {
       )}
 
       {/* Footer */}
-      <footer className={cn(
-        // Modular layout: room for the dock on a phone, no gap under the panels on a large screen.
-        modular ? "border-t pt-6 pb-24 md:pb-6 mt-8 lg:mt-0 lg:shrink-0" : "border-t py-6 mt-8",
+      {!plannerView && <footer className={cn(
+        "border-t py-6 mt-8",
         isDarkMode ? "border-gray-800 bg-gray-900/50" : "border-gray-200 bg-white/50"
       )}>
         <div className="px-4 md:px-6">
@@ -8315,7 +8235,7 @@ export default function HomePage() {
             </div>
           </div>
         </div>
-      </footer>
+      </footer>}
 
       {/* Toast Notifications */}
       <Toaster

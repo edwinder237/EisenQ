@@ -33,6 +33,8 @@ export const createTaskSchema = z.object({
   priority: taskPrioritySchema,
   status: taskStatusSchema.optional(),
   dueDate: z.string().datetime().optional(),
+  dueHasTime: z.boolean().optional(),
+  plannedAt: z.string().datetime().optional(),
   duration: z.number().int().min(1).max(1440).optional(),
   parentTaskId: z.string().optional(),  // For subtask creation
   goalId: z.string().optional(),        // Optional link to a weekly/monthly goal
@@ -52,6 +54,8 @@ export const updateTaskSchema = z.object({
   priority: taskPrioritySchema.optional(),
   status: taskStatusSchema.optional(),
   dueDate: z.string().datetime().nullable().optional(),
+  dueHasTime: z.boolean().optional(),
+  plannedAt: z.string().datetime().nullable().optional(),
   duration: z.number().int().min(1).max(1440).nullable().optional(),
   goalId: z.string().nullable().optional(),
   linkedParentId: z.string().nullable().optional(),
@@ -144,6 +148,8 @@ export async function createTask(userId: string, input: CreateTaskInput): Promis
     priority: input.priority ?? defaultPriorityFor(quadrant),
     status: input.status ?? "pending",
     dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
+    ...(input.dueDate && input.dueHasTime !== undefined ? { dueHasTime: input.dueHasTime } : {}),
+    ...(input.plannedAt ? { plannedAt: new Date(input.plannedAt) } : {}),
     duration: input.duration,
     parentTaskId,
     goalId,
@@ -190,7 +196,7 @@ async function assertChecklistGate(userId: string, taskId: ObjectId) {
 
 export async function updateTask(userId: string, id: string, input: UpdateTaskInput): Promise<Task> {
   const oid = toObjectId(id, "task");
-  const { dueDate, duration, goalId, linkedParentId, archived, completedAt, ...rest } = input;
+  const { dueDate, dueHasTime, plannedAt, duration, goalId, linkedParentId, archived, completedAt, ...rest } = input;
 
   if (rest.status === "completed") await assertChecklistGate(userId, oid);
   // Read before writing so a routine link only syncs on a real status change.
@@ -213,6 +219,18 @@ export async function updateTask(userId: string, id: string, input: UpdateTaskIn
 
   if (dueDate === null) unset.dueDate = "";
   else if (dueDate) set.dueDate = new Date(dueDate);
+
+  // Says how to read the due date it came with. A new date set without it
+  // (from the dashboard) replaces both; the same date saved again keeps it.
+  if (dueDate !== null && dueHasTime !== undefined) set.dueHasTime = dueHasTime;
+  else if (dueDate === null) unset.dueHasTime = "";
+  else if (dueDate !== undefined) {
+    const current = await tasksCollection.findOne({ _id: oid, userId }, { projection: { dueDate: 1 } });
+    if (current?.dueDate?.getTime() !== new Date(dueDate).getTime()) unset.dueHasTime = "";
+  }
+
+  if (plannedAt === null) unset.plannedAt = "";
+  else if (plannedAt) set.plannedAt = new Date(plannedAt);
 
   if (duration === null) unset.duration = "";
   else if (duration !== undefined) set.duration = duration;
