@@ -186,10 +186,9 @@ export function isLeftover(t: PlannerTask, now: Date): boolean {
   return !!at && !isDone(t) && at < startOfDay(now);
 }
 
-export function leftoverTitle(left: PlannerTask[], now: Date): string {
-  const yesterday = left.every((t) => differenceInCalendarDays(now, plannedStart(t)!) === 1);
-  return `${left.length} left from ${yesterday ? "yesterday" : "earlier"}`;
-}
+/** What the red chip counts: its planned time went by, or its due date did and it has no time yet. A due date in Eliminate is let go. */
+export const isOverdue = (t: PlannerTask, now: Date) =>
+  isLeftover(t, now) || (isLate(t, now) && !plannedStart(t) && t.quadrant !== "not-urgent-not-important");
 
 // ---- The calendar ----
 

@@ -381,12 +381,12 @@ export function PlannerView<T extends PlannerTask>({ tasks, setTasks, loading, l
         <div className="flex items-center">{account}</div>
       </header>
 
-      <div className="pv-panels flex flex-1 flex-wrap items-stretch gap-4 px-6 max-sm:px-3">
+      <div className={`${wide ? "pv-wide " : ""}pv-panels flex flex-1 flex-wrap items-stretch gap-4 px-6 max-sm:px-3`}>
         {has("priorities") && (
           <PrioritiesPanel
             panel={place("priorities", wide ? "1 1 400px" : "999 1 var(--pv-list, 560px)")}
             box={listBox}
-            tasks={tasks} goals={goals} now={now} loading={loading} shown={quadrants} openId={open ? openId : null} armedId={armedId} draggedId={draggedId} drafts={drafts} wide={wide}
+            tasks={tasks} goals={goals} now={now} loading={loading} shown={quadrants} openId={open ? openId : null} armedId={armedId} draggedId={draggedId} drafts={drafts} wide={wide} width={listWidth}
             listHidden={!!open && (wide || listWidth < SIDE_BY_SIDE)}
             onShown={setQuadrants} onOpen={openTask} onPlan={arm} onDragTask={dragTask} onRelease={release} onMoveToToday={moveToToday} onAdd={onAdd}
             onPickDay={(id) => { setArmedId(id); if (span === "day") seeSpan("week"); show("planner"); }}
